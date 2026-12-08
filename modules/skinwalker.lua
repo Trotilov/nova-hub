@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.5 TEST (AntiDonat display and interaction follow-up)
+-- NOVA SKINWALKER v0.11.6 TEST (confirmed lift advert rack paths)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.5 TEST"
+local NOVA_VERSION="v0.11.6 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0115_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0116_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.5",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.6",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1344,13 +1344,14 @@ do
   if n=="shop" or n=="shopbutton" or n=="openshop" or n=="shopicon" then return "shop" end
   if n=="jumpscareeveryone" or n=="jumpscareeveryonebutton" or n=="jumpscareall" or n=="jumpscareallbutton" or n=="jumpscareeveryonelabel" or n=="jumpscarealllabel" then return "jumpscare" end
  end
- local function hide(it,prop,value)
+ local function hide(it,prop,value,scope)
   if not it or not it.Parent then return end
   pcall(function()
    local props=a.saved[it]
    if not props then props={} a.saved[it]=props end
    if props[prop]==nil then props[prop]={value=it[prop]} end
    props[prop].hidden=value
+   if scope then props[prop].scope=scope end
    if it[prop]~=value then it[prop]=value end
   end)
  end
@@ -1427,7 +1428,10 @@ do
    if it.Parent then
     for prop,old in pairs(props) do
      local value=old.hidden
-     if value~=nil then pcall(function() if it[prop]~=value then it[prop]=value end end) end
+     if old.scope and (not old.scope:IsDescendantOf(workspace) or not it:IsDescendantOf(old.scope)) then
+      pcall(function()it[prop]=old.value end)
+      props[prop]=nil
+     elseif value~=nil then pcall(function() if it[prop]~=value then it[prop]=value end end) end
     end
    end
   end
@@ -1533,8 +1537,40 @@ do
    end
   end
   local m=0
+  -- Confirmed live paths from the v0.11.6 diagnostic report.
+  -- Rack may be a Folder or Model; no guesses about mesh names or anchoring.
+  local map=workspace:FindFirstChild("Map")
+  local lift=map and map:FindFirstChild("Lift")
+  local rackParts,rackPrompts=0,0
+  local racks={}
+  if lift then
+   for _,name in ipairs({"FlameRack","RevolverRack"}) do
+    local rack=lift:FindFirstChild(name)
+    if rack then
+     racks[rack]=true
+     local list=rack:GetDescendants()
+     list[#list+1]=rack
+     for _,it in ipairs(list) do
+      if it:IsA("BasePart") then hide(it,"LocalTransparencyModifier",1,rack) rackParts=rackParts+1
+      elseif it:IsA("Decal") or it:IsA("Texture") then hide(it,"Transparency",1,rack)
+      elseif it:IsA("BillboardGui") or it:IsA("SurfaceGui") or it:IsA("ParticleEmitter") or it:IsA("Beam") or it:IsA("Trail") then hide(it,"Enabled",false,rack)
+      elseif it:IsA("ProximityPrompt") then
+       hide(it,"Enabled",false,rack)
+       hide(it,"MaxActivationDistance",0,rack)
+       rackPrompts=rackPrompts+1
+      elseif it:IsA("ClickDetector") then hide(it,"MaxActivationDistance",0,rack)
+      end
+     end
+     m=m+1 hint(rack,"confirmed rack")
+    end
+   end
+  end
   for model in pairs(models) do
-   if safe(model) then
+   local covered=false
+   for rack in pairs(racks) do
+    if model==rack or model:IsDescendantOf(rack) then covered=true break end
+   end
+   if not covered and safe(model) then
     local descendants=model:GetDescendants()
     descendants[#descendants+1]=model
     for _,it in ipairs(descendants) do
@@ -1551,6 +1587,7 @@ do
   end
   a.worldCount=n a.modelCount=m
   a.report="UI "..tostring(a.uiCount or 0).." | signs "..n.." | models "..m.." | buy prompts "..promptCount
+   .." | rack parts "..rackParts.." | rack prompts "..rackPrompts
    ..(#hints>0 and ("\n"..table.concat(hints,"\n")) or "")
  end
 end
@@ -2526,4 +2563,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.5 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.6 TEST launched; PlaceId:",game.PlaceId)
