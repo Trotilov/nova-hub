@@ -398,6 +398,7 @@ for _,v in ipairs(workspace:GetDescendants()) do indexPrompt(v) end
 track(workspace.DescendantAdded:Connect(indexPrompt))
 track(workspace.DescendantRemoving:Connect(function(v)
  promptIndex[v]=nil
+ promptCooldown[v]=nil
  if tracked[v] then
   local t=tracked[v]
   pcall(function()t.h:Destroy()end);pcall(function()t.b:Destroy()end)
@@ -411,17 +412,18 @@ local function collectPrompt()
  if not me then return end
  for p in pairs(promptIndex) do
   if p.Parent and p.Enabled then
-   local name=(p.ActionText.." "..p.ObjectText.." "..p.Name):lower()
+   local name=(p.ActionText.." "..p.ObjectText.." "..p.Name.." "..(p.Parent and p.Parent.Name or "")):lower()
    local wants=cfg.autoCollect and hasWord(name,{"pick up","pickup","collect","grab","loot","take","harvest","подобрать","собрать"})
    local chest=cfg.autoChest and (hasWord(name,{"chest","treasure","сундук","ящик"}) and
      hasWord(name,{"open","unlock","loot","открыть","вскрыть","collect"}))
    local rejects=hasWord(name,{"buy","sell","purchase","shop","upgrade","trade","купить","продать"})
-   if (wants or chest) and not rejects then
+   if (wants or chest) and not rejects and os.clock()-(promptCooldown[p] or -100)>3 then
     local holder=p.Parent
     local part=holder:IsA("Attachment") and holder.Parent or holder
     if part and part:IsA("BasePart") then
      local range=math.min(p.MaxActivationDistance or 8,10)
      if (part.Position-me.Position).Magnitude<=range then
+      promptCooldown[p]=os.clock()
       local ok=pcall(fireproximityprompt,p)
       if ok then
        if chest then counts.chests=counts.chests+1
@@ -434,6 +436,7 @@ local function collectPrompt()
  end
 end
 
+local promptCooldown={}
 local mineTarget=nil
 local mineLastScan=-100
 local mineLabel="нет руды"
@@ -540,8 +543,16 @@ task.spawn(function()
      local hum=getHum()
      if tool.Parent~=getChar() and hum then hum:EquipTool(tool) end
      if tool.Parent==getChar() then
-      local success=pcall(function()tool:Activate()end)
-      if success then counts.swings=counts.swings+1 end
+      local canSwing=true
+      if cfg.autoMine and not cfg.autoSwing then
+       local root=getRoot()
+       canSwing=(root and mineTarget and mineTarget.Parent and
+        (mineTarget.Position-root.Position).Magnitude<=9) or false
+      end
+      if canSwing then
+       local success=pcall(function()tool:Activate()end)
+       if success then counts.swings=counts.swings+1 end
+      end
      end
     end
    end
