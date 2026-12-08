@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.9.0 SAFE (value scanner 2.0, guided item radar)
+-- NOVA SKINWALKER v0.9.1 SAFE (compact mode rows, unified diagnostics)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.9.0 SAFE"
+local NOVA_VERSION="v0.9.1 SAFE"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V090_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V091_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -467,7 +467,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.9.0 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.9.1 SAFE",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -574,10 +574,10 @@ con(openButton.MouseButton1Click:Connect(function()
  panel.Visible=true
  openButton.Visible=false
 end))
--- NOVA's four-page compact interface: no new abilities, no virtual PC input.
+-- NOVA compact main page with utilities and optional fine tuning.
 local pages={}
 local currentPage="home"
-local pageNames={home="ГЛАВНАЯ",esp="ESP",farm="АВТОФАРМ",player="ИГРОК",settings="НАСТРОЙКИ"}
+local pageNames={home="ГЛАВНАЯ",settings="УТИЛИТЫ",advanced="ТОНКАЯ НАСТРОЙКА"}
 local topLabel=obj("TextLabel",{
  BackgroundTransparency=1,Position=UDim2.fromOffset(10,42),
  Size=UDim2.new(1,-22,0,19),Text=pageNames.home,
@@ -615,10 +615,8 @@ local function makePage(name)
  return sc
 end
 local scroll=makePage("home")
-makePage("esp")
-makePage("farm")
-makePage("player")
 makePage("settings")
+makePage("advanced")
 local toggleViews={}
 local function redrawToggles()
  for _,views in pairs(toggleViews) do
@@ -641,7 +639,7 @@ local function showPage(name)
  pages[name].CanvasPosition=Vector2.new(0,0)
  redrawToggles()
 end
-con(backButton.MouseButton1Click:Connect(function()showPage("home")end))
+con(backButton.MouseButton1Click:Connect(function()showPage(currentPage=="advanced" and "settings" or "home")end))
 statusLine=obj("TextLabel",{
  BackgroundColor3=Color3.fromRGB(31,26,38),BorderSizePixel=0,
  Size=UDim2.new(1,-18,0,64),Position=UDim2.new(0,9,1,-69),
@@ -746,7 +744,7 @@ local function row(label,click)
  order=order+1
  local b=obj("TextButton",{
   LayoutOrder=order,BackgroundColor3=Color3.fromRGB(38,32,46),
-  BorderSizePixel=0,Size=UDim2.new(1,-2,0,31),
+  BorderSizePixel=0,Size=UDim2.new(1,-2,0,29),
   Text="  "..label,TextSize=11,
   TextColor3=Color3.fromRGB(247,238,244),
   Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
@@ -784,90 +782,138 @@ local function toggle(label,key)
  return b
 end
 
--- Home uses four small 2x2 navigation tiles and two quick toggles.
-scroll=pages.home
-section("РАЗДЕЛЫ")
-order=order+1
-local homeGrid=obj("Frame",{
- LayoutOrder=order,BackgroundTransparency=1,
- Size=UDim2.new(1,-2,0,98)
-},scroll)
-local function homeTile(label,key,colIndex,rowIndex)
- local b=obj("TextButton",{
-  Position=UDim2.new(colIndex*.5,colIndex==0 and 0 or 3,0,rowIndex*51),
-  Size=UDim2.new(.5,-3,0,46),
-  BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(43,32,49),
-  Text=label,TextWrapped=true,
-  TextColor3=Color3.fromRGB(250,229,235),
-  Font=Enum.Font.GothamBold,TextSize=11
- },homeGrid)
- corner(b,8)
- obj("UIStroke",{
-  Color=Color3.fromRGB(166,51,82),Thickness=1,Transparency=.55
- },b)
- con(b.MouseButton1Click:Connect(function()showPage(key)end))
+-- One primary control per function; independent flags remain in advanced settings.
+local function modeRow(label,states)
+ local b
+ local function current()
+  for i,state in ipairs(states) do
+   local match=true
+   for key,value in pairs(state.flags) do
+    if cfg[key]~=value then match=false break end
+   end
+   if match then return i end
+  end
+  return 0
+ end
+ local function draw()
+  local state=states[current()]
+  b.Text="  "..label..": "..(state and state.label or "Свой режим")
+  b.TextColor3=state and state.off and Color3.fromRGB(209,196,211)
+   or state and state.warning and Color3.fromRGB(255,194,116)
+   or Color3.fromRGB(255,151,173)
+ end
+ b=row("",function()
+  local index=current()
+  local state=states[index%#states+1]
+  for key,value in pairs(state.flags) do cfg[key]=value end
+  redrawToggles()
+ end)
+ toggleViews[label]=toggleViews[label] or {}
+ table.insert(toggleViews[label],draw)
+ draw()
+ return b
 end
-homeTile("ESP\nМонстры, лут","esp",0,0)
-homeTile("АВТОФАРМ\nСбор, лифт","farm",1,0)
-homeTile("ИГРОК\nСвет, скорость","player",0,1)
-homeTile("НАСТРОЙКИ\nПроверки","settings",1,1)
-section("БЫСТРЫЙ ДОСТУП")
-toggle("ESP монстров","monster")
-toggle("Автосбор предметов","collect")
+scroll=pages.home
+modeRow("Детектор угроз",{
+ {label="Выкл",off=true,flags={monster=false,nearby=false}},
+ {label="ESP",flags={monster=true,nearby=false}},
+ {label="ESP + сигнал",flags={monster=true,nearby=true}}
+})
+modeRow("Сканер лута",{
+ {label="Выкл",off=true,flags={loot=false,topLoot=false,lootGuide=false}},
+ {label="Обычный",flags={loot=true,topLoot=false,lootGuide=false}},
+ {label="Продвинутый",flags={loot=true,topLoot=true,lootGuide=true}}
+})
+modeRow("Автосбор",{
+ {label="Выкл",off=true,flags={collect=false}},
+ {label="Безопасный",flags={collect=true,protectElevator=true}},
+ {label="Полный",warning=true,flags={collect=true,protectElevator=false}}
+})
+modeRow("Скорость",{
+ {label="Выкл",off=true,flags={speed=false}},
+ {label="20",flags={speed=true,speedValue=20}},
+ {label="24",flags={speed=true,speedValue=24}},
+ {label="28",flags={speed=true,speedValue=28}},
+ {label="32",flags={speed=true,speedValue=32}}
+})
+modeRow("Fullbright",{
+ {label="Выкл",off=true,flags={fullbright=false}},
+ {label="Вкл",flags={fullbright=true}}
+})
+row("Утилиты и настройки  >",function()showPage("settings")end)
 
-scroll=pages.esp
-section("ПОДСВЕТКА")
-toggle("Монстры и NPC: ESP по всей карте","monster")
-toggle("Лут и предметы","loot")
-toggle("Самый дорогой лут на этаже","topLoot")
-toggle("Мини-радар лута (нажми для смены цели)","lootGuide")
-toggle("Лифт / выход","elevator")
-toggle("Настоящие игроки","players")
-toggle("Предупреждение о близком NPC","nearby")
-toggle("Небольшие подписи без фона (макс. 4)","labels")
-section("РАДИУС")
-local rangeButton
-rangeButton=row("Радиус лута / лифта: 100 studs",function()
- local values={70,100,150}
- local index=1
- for i,v in ipairs(values) do if v==cfg.range then index=i break end end
- cfg.range=values[index%#values+1]
- rangeButton.Text="  Радиус лута / лифта: "..cfg.range.." studs"
-end)
-
-scroll=pages.farm
-section("АВТОМАТИЗАЦИЯ")
-toggle("Автоподбор лута","collect")
-toggle("Не собирать в зоне лифта","protectElevator")
-section("ЛИФТ")
+scroll=pages.settings
 local manualLiftButton
-manualLiftButton=row(manualLiftCenter and "Убрать ручную зону лифта" or "Запомнить зону лифта здесь",function()
+manualLiftButton=row(manualLiftCenter and "Сбросить метку лифта" or "Отметить лифт здесь",function()
  if manualLiftCenter then
   manualLiftCenter=nil
   env.NOVA_SKINWALKER_LIFT_POSITION=nil
-  manualLiftButton.Text="  Запомнить зону лифта здесь"
+  manualLiftButton.Text="  Отметить лифт здесь"
   setStatus("Ручная зона лифта очищена",5)
  else
   local root=getRoot()
   if not root then setStatus("Персонаж не найден",5) return end
   manualLiftCenter=root.Position
   env.NOVA_SKINWALKER_LIFT_POSITION=manualLiftCenter
-  manualLiftButton.Text="  Убрать ручную зону лифта"
+  manualLiftButton.Text="  Сбросить метку лифта"
   setStatus("Лифт отмечен: защита подбора в радиусе 16 studs",7)
  end
 end)
 
-scroll=pages.player
-section("ПЕРСОНАЖ")
-toggle("Fullbright","fullbright")
-local speedToggle=toggle("Скорость ходьбы","speed")
-local speedButton
-speedButton=row("Скорость: 24",function()
- local values={20,24,28,32}
- local index=1
- for i,v in ipairs(values) do if v==cfg.speedValue then index=i break end end
- cfg.speedValue=values[index%#values+1]
- speedButton.Text="  Скорость: "..cfg.speedValue
+-- All three old diagnostic actions are consolidated into a single report.
+local reportBox
+row("Диагностика",function()
+ local models,ps,keys={},0,{}
+ local seen={}
+ for _,it in ipairs(workspace:GetDescendants()) do
+  if it:IsA("Model") and it:FindFirstChildOfClass("Humanoid") and
+     not Players:GetPlayerFromCharacter(it) then
+   if #models<5 then models[#models+1]=it.Name end
+  elseif it:IsA("ProximityPrompt") then
+   ps=ps+1
+   local nm=it.ActionText~="" and it.ActionText or it.Name
+   if not seen[nm] and #keys<5 then
+    seen[nm]=true
+    keys[#keys+1]=nm
+   end
+  end
+ end
+ local total,withPrice,clicks,lootClicks=#latestLootCandidates,0,0,0
+ local named={}
+ for _,entry in ipairs(latestLootCandidates) do
+  if entry.price then withPrice=withPrice+1 end
+  if #named<8 then
+   named[#named+1]=(entry.verified and "OK:" or "?:")..
+    tostring(entry.name or "object"):sub(1,30)..
+    (entry.price and ("="..shortMoney(entry.price)) or "=?")
+  end
+ end
+ for c in pairs(clickDetectors) do
+  if c.Parent then
+   clicks=clicks+1
+   if isLootClick(c) then lootClicks=lootClicks+1 end
+  end
+ end
+ local best=lastBestLoot
+ local report="NOVA "..NOVA_VERSION..
+  "\nPlaceId: "..tostring(game.PlaceId)..
+  "\nNPC: "..(#models>0 and table.concat(models,", ") or "none")..
+  "\nPrompts: "..ps.." | Click: "..clicks..
+  "\nActions: "..table.concat(keys,", ")..
+  "\nLift zones: "..#liftZones..
+  "\nCandidates: "..total.." | priced: "..withPrice..
+  "\nFloor: "..lootRadarFloor.." | priced: "..lootRadarPriced..
+  " | suspected: "..lootRadarUncertain..
+  "\nLoot clicks: "..lootClicks..
+  " | ClickAPI: "..tostring(type(fireclickdetector)=="function")..
+  "\nTop: "..(best and (best.name.." / "..tostring(best.price)) or "no known prices")..
+  "\n"..table.concat(named,"\n")
+ local copied=false
+ if type(setclipboard)=="function" then copied=pcall(setclipboard,report) end
+ reportBox.Text=report
+ reportBox.Visible=true
+ setStatus("Диагностика готова • цены "..lootRadarPriced.."/"..lootRadarFloor..
+  "\nОтчёт: "..(copied and "скопирован" or "ниже в настройках"),12)
 end)
 local speedChecking=false
 row("Проверить РЕАЛЬНУЮ скорость",function()
@@ -916,70 +962,40 @@ row("Проверить РЕАЛЬНУЮ скорость",function()
  end)
 end)
 
-scroll=pages.settings
-section("ДИАГНОСТИКА")
-local manualReport=""
-local diagnostics=row("Проверить игровые объекты",function()
- local me=getRoot()
- if not me then setStatus("Персонаж пока не загружен",5) return end
- local models,ps,keys={},0,{}
- local seen={}
- for _,it in ipairs(workspace:GetDescendants()) do
-  if it:IsA("Model") and it:FindFirstChildOfClass("Humanoid") and
-    not Players:GetPlayerFromCharacter(it) then
-   if #models<5 then models[#models+1]=it.Name end
-  elseif it:IsA("ProximityPrompt") then
-   ps=ps+1
-   local nm=(it.ActionText~="" and it.ActionText or it.Name)
-   if not seen[nm] and #keys<5 then seen[nm]=true keys[#keys+1]=nm end
-  end
- end
- local clicks=0
-  local priced=0
-  for c in pairs(clickDetectors) do if c.Parent then clicks=clicks+1 end end
-  for _,c in ipairs(latestLootCandidates) do if c.price then priced=priced+1 end end
-  manualReport="NPC: "..(#models>0 and table.concat(models,", ") or "нет")..
-   "\nPrompts: "..ps.." | Click: "..clicks.." | Цены: "..priced..
-   "\nЛифтовые зоны: "..#liftZones
- setStatus(manualReport:sub(1,290),12)
+local rangeButton
+rangeButton=row("Радиус: "..cfg.range.." studs",function()
+ local values={70,100,150}
+ local index=1
+ for i,v in ipairs(values) do if v==cfg.range then index=i break end end
+ cfg.range=values[index%#values+1]
+ rangeButton.Text="  Радиус: "..cfg.range.." studs"
 end)
-local topDebug=row("Цена и предметы (проверка)",function()
- local best=lastBestLoot
- local total=#latestLootCandidates
- local withPrice=0
- local tableClicks=0
- local named={}
- for _,entry in ipairs(latestLootCandidates) do
-  if entry.price then withPrice=withPrice+1 end
-  if #named<8 then
-   named[#named+1]=(entry.verified and "OK:" or "?:")..
-    tostring(entry.name or "object"):sub(1,30)..
-    (entry.price and ("="..shortMoney(entry.price)) or "=?")
-  end
- end
- for c in pairs(clickDetectors) do
-  if c.Parent and isLootClick(c) then tableClicks=tableClicks+1 end
- end
- local report="NOVA SCANNER 2.0\nPlaceId="..tostring(game.PlaceId)..
-  "\nAll candidates="..total.." priced="..withPrice..
-  " | on floor="..lootRadarFloor.." priced="..lootRadarPriced..
-  " suspected="..lootRadarUncertain..
-  "\nClickDetector loot="..tableClicks..
-  " | fireclickdetector="..tostring(type(fireclickdetector)=="function")..
-  "\nTop="..(best and (best.name.." / "..tostring(best.price)) or "no known prices")..
-  "\nCandidates:\n"..table.concat(named,"\n")
- local copied=false
- if type(setclipboard)=="function" then copied=pcall(setclipboard,report) end
- local topString=best and (best.name..": "..shortMoney(best.price)) or "нет данных о ценах"
- setStatus("Самый дорогой: "..tostring(topString):sub(1,40)..
-  "\nЦены: "..lootRadarPriced.."/"..lootRadarFloor..
-  " | возможно лут: "..lootRadarUncertain..
-  "\nОтчёт: "..(copied and "скопирован!" or "буфер недоступен"),16)
-end)
-local placeButton=row("Проверить PlaceId",function()
- setStatus("PlaceId: "..tostring(game.PlaceId)..
- "\nИзвестный стартовый PlaceId: 123104944483519\nВозможно, раунд проходит в другом Place.",10)
-end)
+toggle("ESP лифта / выхода","elevator")
+toggle("ESP настоящих игроков","players")
+toggle("Подписи объектов","labels")
+row("Тонкая настройка режимов  >",function()showPage("advanced")end)
+order=order+1
+reportBox=obj("TextBox",{
+ LayoutOrder=order,Visible=false,Size=UDim2.new(1,-2,0,300),
+ BackgroundColor3=Color3.fromRGB(25,21,32),BorderSizePixel=0,
+ Text="",TextEditable=false,ClearTextOnFocus=false,MultiLine=true,
+ Font=Enum.Font.Code,TextSize=10,TextWrapped=true,
+ TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+ TextColor3=Color3.fromRGB(230,216,231)
+},scroll)
+corner(reportBox,7)
+
+scroll=pages.advanced
+section("ДЕТЕКТОР УГРОЗ")
+toggle("ESP монстров","monster")
+toggle("Предупреждение о близком NPC","nearby")
+section("СКАНЕР")
+toggle("ESP лута","loot")
+toggle("Самый дорогой предмет","topLoot")
+toggle("Мини-радар","lootGuide")
+section("АВТОСБОР")
+toggle("Автоподбор","collect")
+toggle("Защита лифта","protectElevator")
 scroll=pages.home
 showPage("home")
 
@@ -1461,7 +1477,7 @@ task.spawn(function()
     local warn=nearest<=35 and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
       "Угроза: конкретный скинволкер не подтверждён"
     local root=getRoot()
-     local paused=cfg.protectElevator and root and liftZoneInside(root.Position,2)
+     local paused=cfg.collect and cfg.protectElevator and root and liftZoneInside(root.Position,2)
      statusLine.Text=string.format("NPC: %d | копии: %d | лут: %d\nСбор: %d | лифт: %d | зон: %d\n%s",
       counts.npcs,counts.copies,counts.loot,counts.picked,counts.elevator,#liftZones,
       paused and "АВТОСБОР: ПАУЗА В ЛИФТЕ" or warn)
@@ -1471,4 +1487,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.9.0 SAFE launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.9.1 SAFE launched; PlaceId:",game.PlaceId)
