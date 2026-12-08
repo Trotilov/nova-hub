@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.8.1 SAFE (one permanent loader + in-game update)
+-- NOVA SKINWALKER v0.8.2 SAFE (clear legacy GUI + verified refreshing)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -12,8 +12,15 @@ local env=(type(getgenv)=="function" and getgenv()) or _G
 if type(env.NOVA_SKINWALKER_STOP)=="function" then
  pcall(env.NOVA_SKINWALKER_STOP)
 end
+-- Remove orphaned legacy panels (7.1/8.0 etc.) even if executor env changed.
+local playerGui=player:WaitForChild("PlayerGui")
+for _,legacy in ipairs(playerGui:GetChildren()) do
+ if legacy:IsA("ScreenGui") and legacy.Name:sub(1,15)=="NOVA_SKINWALKER" then
+  pcall(function() legacy:Destroy() end)
+ end
+end
 local active=true
-local NOVA_VERSION="v0.8.1 SAFE"
+local NOVA_VERSION="v0.8.2 SAFE"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -300,7 +307,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V08_TABS",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V082_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -326,7 +333,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8.1 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8.2 SAFE",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -367,6 +374,14 @@ headButton("↻",-82,function()
    end
    local version=src:match('local NOVA_VERSION="([^"]+)"')
    if not version then error("Невозможно определить версию NOVA") end
+   local function score(v)
+    local major,minor,patch=v:match("v(%d+)%.(%d+)%.(%d+)")
+    if not major then return 0 end
+    return tonumber(major)*1000000+tonumber(minor)*1000+tonumber(patch)
+   end
+   if score(version)<score(NOVA_VERSION) then
+    error("Кеш дал старую версию "..version..". Не запускаю.")
+   end
    if version==NOVA_VERSION then
     setStatus("NOVA "..version.." — уже актуальна",8)
     return
@@ -1145,4 +1160,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.8.1 SAFE launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.8.2 SAFE launched; PlaceId:",game.PlaceId)
