@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.6 TEST (confirmed lift advert rack paths)
+-- NOVA SKINWALKER v0.11.7 TEST (large loot compass arrow)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.6 TEST"
+local NOVA_VERSION="v0.11.7 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,lootArrow=true
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0116_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0117_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.6",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.7",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -951,6 +951,98 @@ local function updateLootHud()
  else
   lootHudInfo.Text="Возможно лут • цена неизвестна"
  end
+end
+-- Large, non-interactive compass arrow. Independent of the small radar mode.
+local lootArrow={target=nil,nextPick=0}
+do
+ local a=lootArrow
+ a.holder=obj("Frame",{
+  Name="NOVA_LootCompass",BackgroundTransparency=1,Active=false,Visible=false,
+  AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(.5,0,.5,-91),
+  Size=UDim2.fromOffset(180,88),ZIndex=8
+ },gui)
+ a.pointer=obj("Frame",{
+  Name="Direction",BackgroundTransparency=1,Active=false,
+  AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(.5,0,0,31),
+  Size=UDim2.fromOffset(58,58),ZIndex=9
+ },a.holder)
+ local function segment(x,y,w,h,rotation)
+  local f=obj("Frame",{
+   BackgroundColor3=Color3.fromRGB(255,221,104),BorderSizePixel=0,
+   AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(x,y),
+   Size=UDim2.fromOffset(w,h),Rotation=rotation,ZIndex=10,Active=false
+  },a.pointer)
+  corner(f,3)
+  obj("UIStroke",{Color=Color3.fromRGB(35,19,29),Thickness=2,Transparency=.08},f)
+ end
+ segment(29,34,8,35,0)
+ segment(18,19,8,30,45)
+ segment(40,19,8,30,-45)
+ a.text=obj("TextLabel",{
+  BackgroundTransparency=1,Size=UDim2.new(1,0,0,22),
+  Position=UDim2.fromOffset(0,61),Text="",TextColor3=Color3.fromRGB(255,235,157),
+  TextStrokeColor3=Color3.fromRGB(30,17,28),TextStrokeTransparency=.12,
+  Font=Enum.Font.GothamBold,TextSize=15,ZIndex=10,Active=false
+ },a.holder)
+ local function available(entry,root)
+  if not entry or not entry.verified or not entry.price or not entry.part or
+     not entry.part.Parent or not isWorldLoot(entry.part) then return false end
+  if entry.source and entry.source:IsA("ProximityPrompt") and
+     (not entry.source.Parent or not entry.source.Enabled) then return false end
+  local node=entry.part
+  while node and node~=workspace do
+   if node:IsA("Model") and node:FindFirstChildOfClass("Humanoid") then return false end
+   node=node.Parent
+  end
+  local pos=entry.part.Position
+  return math.abs(pos.Y-root.Position.Y)<=12 and not liftZoneInside(pos,1)
+ end
+ function a.update()
+  local root,cam,hum=getRoot(),workspace.CurrentCamera,getHum()
+  if not active or not cfg.lootArrow or not cfg.topLoot or not root or not cam or
+     not hum or hum.Health<=0 or os.clock()-lootRadarUpdated>7 then
+   a.holder.Visible=false a.target=nil return
+  end
+  local now=os.clock()
+  if now>=a.nextPick or not available(a.target,root) then
+   a.nextPick=now+.25
+   local best,bestDist=nil,math.huge
+   for _,entry in ipairs(latestLootCandidates) do
+    if available(entry,root) then
+     local dist=(entry.part.Position-root.Position).Magnitude
+     if not best or entry.price>best.price or (entry.price==best.price and dist<bestDist) then
+      best,bestDist=entry,dist
+     end
+    end
+   end
+   a.target=best
+  end
+  local target=a.target
+  if not target then a.holder.Visible=false return end
+  local pos=target.part.Position
+  local offset=pos-root.Position
+  local delta=Vector3.new(offset.X,0,offset.Z)
+  local right=Vector3.new(cam.CFrame.RightVector.X,0,cam.CFrame.RightVector.Z)
+  if right.Magnitude<.01 then a.holder.Visible=false return end
+  right=right.Unit
+  local forward=Vector3.new(right.Z,0,-right.X)
+  local close=delta.Magnitude<3
+  a.holder.Visible=true
+  a.pointer.Visible=not close
+  if not close then
+   a.pointer.Rotation=math.deg(math.atan2(delta:Dot(right),delta:Dot(forward)))
+  end
+  a.text.Text="$"..shortMoney(target.price).."  •  "..(close and "РЯДОМ" or (math.floor(offset.Magnitude+.5).." st"))
+  if close and math.abs(offset.Y)>4 then a.text.Text=a.text.Text.." "..(offset.Y>0 and "↑" or "↓") end
+ end
+ local elapsed=0
+ con(RunService.RenderStepped:Connect(function(dt)
+  elapsed=elapsed+dt
+  if elapsed<1/30 then return end
+  elapsed=0
+  local ok=pcall(a.update)
+  if not ok then a.holder.Visible=false end
+ end))
 end
 local order=0
 local function row(label,click)
@@ -1537,7 +1629,7 @@ do
    end
   end
   local m=0
-  -- Confirmed live paths from the v0.11.6 diagnostic report.
+  -- Confirmed live paths from the v0.11.5 diagnostic report.
   -- Rack may be a Folder or Model; no guesses about mesh names or anchoring.
   local map=workspace:FindFirstChild("Map")
   local lift=map and map:FindFirstChild("Lift")
@@ -1592,6 +1684,7 @@ do
  end
 end
 toggle("AntiDonat / скрыть рекламу","antiDonat")
+toggle("Стрелка к дорогому луту","lootArrow")
 -- Experimental walking-bob filter, local camera only.
 local cameraBob={offsetFrames=0,lateFrames=0,status="ожидание"}
 do
@@ -2119,7 +2212,10 @@ local function scan()
   local entry=seenTargets[target]
   if entry then
    if price and (not entry.price or price>entry.price) then entry.price=price end
-   if verified then entry.verified=true end
+   if verified then
+    if not entry.verified then entry.source=source end
+    entry.verified=true
+   end
    if (pos-me).Magnitude<entry.dist then
     entry.part=part
     entry.pos=pos
@@ -2130,7 +2226,7 @@ local function scan()
   end
   if #pickupCandidates>=240 then return end
   entry={
-   target=target,part=part,name=name,
+   target=target,part=part,name=name,source=source,
    pos=pos,dist=(pos-me).Magnitude,
    price=price,verified=verified and true or false
   }
@@ -2563,4 +2659,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.6 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.7 TEST launched; PlaceId:",game.PlaceId)
