@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.8 TEST (Loot ESP price markers)
+-- NOVA SKINWALKER v0.11.9 TEST (compact loot price markers)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.8 TEST"
+local NOVA_VERSION="v0.11.9 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0118_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0119_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.8",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.9",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -2081,24 +2081,36 @@ function lootArrow.priceColor(price)
  return Color3.fromRGB(231,235,247)
 end
 function lootArrow.priceMarker(part,entry,color,top)
+ local height=math.abs(part.CFrame.RightVector.Y)*part.Size.X*.5
+  +math.abs(part.CFrame.UpVector.Y)*part.Size.Y*.5
+  +math.abs(part.CFrame.LookVector.Y)*part.Size.Z*.5
+ local target=entry.target
+ if target and target:IsA("Model") then
+  local ok,cf,size=pcall(function()return target:GetBoundingBox()end)
+  if ok then
+   local topY=cf.Position.Y+math.abs(cf.RightVector.Y)*size.X*.5
+    +math.abs(cf.UpVector.Y)*size.Y*.5+math.abs(cf.LookVector.Y)*size.Z*.5
+   height=math.max(height,topY-part.Position.Y)
+  end
+ end
  local b=obj("BillboardGui",{
   Name="NOVA_LootPrice",Adornee=part,AlwaysOnTop=true,LightInfluence=0,
   MaxDistance=top and math.max(500,entry.dist+30) or cfg.range+12,
-  Size=UDim2.fromOffset(top and 91 or 72,top and 32 or 25),
-  StudsOffsetWorldSpace=Vector3.new(0,math.min(4,math.max(1.25,part.Size.Y*.5+.7)),0),
+  Size=UDim2.fromOffset(top and 66 or 52,top and 22 or 17),
+  StudsOffsetWorldSpace=Vector3.new(0,math.max(1.8,height+1.05),0),
   ZIndexBehavior=Enum.ZIndexBehavior.Sibling,Active=false
  },gui)
  visuals[#visuals+1]=b
  local bg=obj("Frame",{
   Size=UDim2.fromScale(1,1),BorderSizePixel=0,
-  BackgroundColor3=Color3.fromRGB(19,15,27),BackgroundTransparency=.10
+  BackgroundColor3=Color3.fromRGB(19,15,27),BackgroundTransparency=.35
  },b)
  corner(bg,5)
- obj("UIStroke",{Color=color,Thickness=top and 2 or 1.4,Transparency=.08},bg)
+ obj("UIStroke",{Color=color,Thickness=top and 1.3 or 1,Transparency=.16},bg)
  obj("TextLabel",{
   BackgroundTransparency=1,Size=UDim2.new(1,-6,1,0),Position=UDim2.fromOffset(3,0),
-  Text=(top and "★ " or "◆ ")..(entry.price and ("$"..shortMoney(entry.price)) or "?"),
-  Font=Enum.Font.GothamBold,TextSize=top and 16 or 13,
+  Text=(top and "★ " or "")..(entry.price and ("$"..shortMoney(entry.price)) or "?"),
+  Font=Enum.Font.GothamBold,TextSize=top and 13 or 11,
   TextColor3=color,TextStrokeColor3=Color3.fromRGB(12,9,18),TextStrokeTransparency=.35,
   TextTruncate=Enum.TextTruncate.AtEnd
  },bg)
@@ -2700,4 +2712,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.8 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.9 TEST launched; PlaceId:",game.PlaceId)
