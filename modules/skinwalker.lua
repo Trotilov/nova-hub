@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.6 TEST (tabletop loot + actual value highlight)
+-- NOVA SKINWALKER v0.6.1 TEST (walk speed measuring tool)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -315,7 +315,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.6 TEST",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.6.1",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -461,6 +461,52 @@ speedButton=row("Скорость: 24",function()
  for i,v in ipairs(values) do if v==cfg.speedValue then index=i break end end
  cfg.speedValue=values[index%#values+1]
  speedButton.Text="  Скорость: "..cfg.speedValue
+end)
+local speedChecking=false
+row("Проверить РЕАЛЬНУЮ скорость",function()
+ if speedChecking then
+  setStatus("Измерение уже идёт. Двигайся прямо.",5)
+  return
+ end
+ local hum=getHum()
+ local root=getRoot()
+ if not hum or not root then
+  setStatus("Нет персонажа для измерения скорости",7)
+  return
+ end
+ speedChecking=true
+ setStatus("Иди или беги прямо, пока идёт измерение!",6)
+ task.spawn(function()
+  local lastPos=root.Position
+  local lastTime=os.clock()
+  local travel=0
+  local movingTime=0
+  for i=1,34 do
+   if not active or not hum.Parent or not root.Parent then break end
+   task.wait(.10)
+   local now=os.clock()
+   local newPos=root.Position
+   local dx=Vector3.new(newPos.X-lastPos.X,0,newPos.Z-lastPos.Z).Magnitude
+   local dt=now-lastTime
+   if dt>0 and dt<.7 and hum.MoveDirection.Magnitude>.15 and
+      hum.FloorMaterial~=Enum.Material.Air and dx/dt<80 then
+    travel=travel+dx
+    movingTime=movingTime+dt
+   end
+   lastPos=newPos
+   lastTime=now
+  end
+  speedChecking=false
+  if not active then return end
+  if movingTime>.45 then
+   local actual=travel/movingTime
+   local configured=cfg.speed and ("NOVA "..cfg.speedValue) or "NOVA выкл."
+   setStatus(string.format("WalkSpeed: %.1f | %s\nФактическое движение: %.1f studs/с\nИзмерено %.1f с во время ходьбы",
+     hum.WalkSpeed,configured,actual,movingTime),16)
+  else
+   setStatus("Скорость не измерена: нужно идти по земле, а не стоять.",12)
+  end
+ end)
 end)
 local rangeButton
 rangeButton=row("Радиус лута / лифта: 100 studs",function()
@@ -947,4 +993,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.6 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.6.1 TEST launched; PlaceId:",game.PlaceId)
