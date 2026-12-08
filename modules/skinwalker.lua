@@ -4,6 +4,7 @@
 -- Never treats an unverified NPC as a confirmed skinwalker.
 local Players=game:GetService("Players")
 local Lighting=game:GetService("Lighting")
+local CollectionService=game:GetService("CollectionService")
 local UIS=game:GetService("UserInputService")
 local RunService=game:GetService("RunService")
 local player=Players.LocalPlayer
@@ -64,6 +65,7 @@ local colors={
  unknown=Color3.fromRGB(237,153,95),
  loot=Color3.fromRGB(255,225,0),
  top=Color3.fromRGB(235,75,255),
+ unverified=Color3.fromRGB(175,160,169),
  elevator=Color3.fromRGB(117,204,255),
  player=Color3.fromRGB(115,231,184)
 }
@@ -720,7 +722,7 @@ local function updateLootHud()
    "Цены недоступны • ищу предметы"
   return
  end
- local arrow,distance=radarDirection(target.pos)
+ local arrow,distance=radarDirection(target.part.Position)
  local name=tostring(target.name or "Предмет")
  if #name>17 then name=name:sub(1,16).."…" end
  lootHudMain.Text=arrow.." "..name.."  "..math.floor(distance+.5).."st"
@@ -1072,40 +1074,63 @@ local function scan()
  local maxRange=cfg.range
  local already={}
  local models=workspace:GetDescendants()
- -- Pickable items can use ProximityPrompt, ClickDetector or a dropped Tool.
- -- Do not treat decorative boxes/crates as loot based on their names.
+ -- Pickable objects can use prompts, click detectors, tags or Tool metadata.
+ -- Uncertain click objects are visual hints only, NEVER autoclicked.
  scanLiftZones(models)
  local pickupCandidates={}
  local seenTargets={}
- local function offer(target,part,name,priceNode,position)
-  if not part or not part.Parent then return end
-  if seenTargets[part] then return end
-  seenTargets[part]=true
-  local p=position or part.Position
-  local entry={
+ local function offer(source,part,name,priceNode,position,verified)
+  if not part or not part.Parent or not isWorldLoot(priceNode or part) then return end
+  local target=lootAdornee(source,part,verified)
+  if not target then target=part end
+  local pos=position or part.Position
+  local price=itemPrice(priceNode or target) or itemPrice(target) or itemPrice(part)
+  local entry=seenTargets[target]
+  if entry then
+   if price and (not entry.price or price>entry.price) then entry.price=price end
+   if verified then entry.verified=true end
+   if (pos-me).Magnitude<entry.dist then
+    entry.part=part
+    entry.pos=pos
+    entry.dist=(pos-me).Magnitude
+    entry.name=name or entry.name
+   end
+   return
+  end
+  if #pickupCandidates>=240 then return end
+  entry={
    target=target,part=part,name=name,
-   label="ЛУТ: "..name,
-   pos=p,dist=(p-me).Magnitude,
-   price=itemPrice(priceNode or target) or itemPrice(part)
+   pos=pos,dist=(pos-me).Magnitude,
+   price=price,verified=verified and true or false
   }
+  seenTargets[target]=entry
   pickupCandidates[#pickupCandidates+1]=entry
  end
- if cfg.loot or cfg.topLoot then
+ if cfg.loot or cfg.topLoot or cfg.lootGuide then
   for p in pairs(prompts) do
    if p.Parent and isLootPrompt(p) then
     local part=interactionPart(p)
     local pos=interactionPos(p)
     if part and pos then
-     offer(part,part,p.ObjectText~="" and p.ObjectText or part.Name,p.Parent,pos)
+     offer(p,part,p.ObjectText~="" and p.ObjectText or part.Name,
+      p.Parent,pos,true)
     end
    end
   end
   for detector in pairs(clickDetectors) do
-   if detector.Parent and isLootClick(detector) then
-    local part=interactionPart(detector)
-    local pos=interactionPos(detector)
-    if part and pos then
-     offer(part,part,part.Name,detector.Parent,pos)
+   if detector.Parent then
+    local possible,verified=scannerClickCandidate(detector)
+    if possible then
+     local part=interactionPart(detector)
+     local pos=interactionPos(detector)
+     if part and pos then
+      local name=part.Name
+      if part.Parent and part.Parent:IsA("Model") and
+         not isStaticFurniture(part.Parent.Name) then
+       name=part.Parent.Name
+      end
+      offer(detector,part,name,detector.Parent,pos,verified)
+     end
     end
    end
   end
@@ -1114,7 +1139,20 @@ local function scan()
     local part=partOf(thing)
     local owner=thing:FindFirstAncestorOfClass("Model")
     if part and (not owner or not owner:FindFirstChildOfClass("Humanoid")) then
-     offer(thing,part,thing.Name,thing)
+     offer(thing,part,thing.Name,thing,part.Position,true)
+    end
+   elseif (thing:IsA("BasePart") or thing:IsA("Model")) and
+      lootFlag(thing) and isWorldLoot(thing) then
+    local part=partOf(thing)
+    if part then offer(thing,part,thing.Name,thing,part.Position,true) end
+   end
+  end
+  -- Optional Roblox CollectionService tags, if the game uses them.
+  for _,tag in ipairs({"Loot","Valuable","Collectible","Pickup","DroppedItem"}) do
+   for _,thing in ipairs(CollectionService:GetTagged(tag)) do
+    if isWorldLoot(thing) then
+     local part=partOf(thing)
+     if part then offer(thing,part,thing.Name,thing,part.Position,true) end
     end
    end
   end
@@ -1124,28 +1162,62 @@ local function scan()
   latestLootCandidates[#latestLootCandidates+1]=entry
  end
  lastBestLoot=nil
- if cfg.topLoot then
-  for _,entry in ipairs(pickupCandidates) do
-   -- All replicated items on the current Y-level, including distant rooms.
-   if entry.price and math.abs(entry.pos.Y-me.Y)<=16 and
+ lootRadarTarget=nil
+ lootRadarPriced=0
+ lootRadarFloor=0
+ lootRadarUncertain=0
+ local nearestVerified=nil
+ local nearestPossible=nil
+ for _,entry in ipairs(pickupCandidates) do
+  -- Approximate same floor: within 12 studs vertically of the player.
+  if math.abs(entry.pos.Y-me.Y)<=12 and
      not liftZoneInside(entry.pos,1) then
-    if not lastBestLoot or entry.price>lastBestLoot.price then
+   lootRadarFloor=lootRadarFloor+1
+   if entry.price then
+    lootRadarPriced=lootRadarPriced+1
+    if not lastBestLoot or entry.price>lastBestLoot.price or
+       (entry.price==lastBestLoot.price and entry.dist<lastBestLoot.dist) then
      lastBestLoot=entry
     end
    end
-  end
-  if lastBestLoot then
-   mark(lastBestLoot.target,lastBestLoot.part,
-    "ТОП: "..lastBestLoot.name.." ("..tostring(lastBestLoot.price)..")",
-    colors.top,"top")
+   if entry.verified then
+    if not nearestVerified or entry.dist<nearestVerified.dist then
+     nearestVerified=entry
+    end
+   else
+    lootRadarUncertain=lootRadarUncertain+1
+    if not nearestPossible or entry.dist<nearestPossible.dist then
+     nearestPossible=entry
+    end
+   end
   end
  end
+ if cfg.guideMode=="near" then
+  lootRadarTarget=nearestVerified or nearestPossible
+ else
+  -- Never call an unknown-price object "the most expensive".
+  lootRadarTarget=lastBestLoot or nearestVerified or nearestPossible
+ end
+ lootRadarUpdated=os.clock()
+ if cfg.topLoot and lastBestLoot then
+  mark(lastBestLoot.target,lastBestLoot.part,
+   "ТОП: "..lastBestLoot.name.." ("..shortMoney(lastBestLoot.price)..")",
+   colors.top,"top")
+ end
  if cfg.loot then
-  table.sort(pickupCandidates,function(a,b)return a.dist<b.dist end)
+  table.sort(pickupCandidates,function(a,b)
+   if a.verified~=b.verified then return a.verified end
+   if a.dist~=b.dist then return a.dist<b.dist end
+   return tostring(a.name)<tostring(b.name)
+  end)
   for _,entry in ipairs(pickupCandidates) do
    if counts.loot>=12 then break end
-   if entry.dist<=maxRange and entry~=lastBestLoot then
-    if mark(entry.target,entry.part,entry.label,colors.loot,"loot") then
+   if entry.dist<=maxRange and (entry~=lastBestLoot or not cfg.topLoot) then
+    local name=(entry.verified and "ЛУТ: " or "ВОЗМОЖНО: ")..entry.name
+    local label=name..(entry.price and
+     (" ("..shortMoney(entry.price)..")") or "")
+    local color=entry.verified and colors.loot or colors.unverified
+    if mark(entry.target,entry.part,label,color,"loot") then
      counts.loot=counts.loot+1
     end
    end
