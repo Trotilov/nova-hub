@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.9.1 SAFE (compact mode rows, unified diagnostics)
+-- NOVA SKINWALKER v0.10.0 TEST (redline UI, HUD discovery, AutoDoor test)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.9.1 SAFE"
+local NOVA_VERSION="v0.10.0 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -441,15 +441,15 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V091_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0100_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
  workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
-local panelH=math.max(250,math.min(353,H-24))
+local panelH=math.max(220,math.min(410,H-24))
 local panel=obj("Frame",{
- Name="Panel",BackgroundColor3=Color3.fromRGB(15,13,22),BorderSizePixel=0,
- Size=UDim2.fromOffset(258,panelH),
+ Name="Panel",BackgroundColor3=Color3.fromRGB(15,15,19),BorderSizePixel=0,
+ Size=UDim2.fromOffset(math.min(298,math.max(200,W-24)),panelH),
  Position=UDim2.new(0,14,.5,-panelH/2),Active=true
 },gui)
 corner(panel,13)
@@ -462,12 +462,12 @@ local header=obj("Frame",{
 },panel)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-96,0,21),Position=UDim2.fromOffset(5,0),
- Font=Enum.Font.GothamBold,Text="NOVA / SKINWALKER",TextColor3=Color3.fromRGB(253,242,245),
- TextSize=12,TextXAlignment=Enum.TextXAlignment.Left
+ Font=Enum.Font.GothamBold,Text="NOVA.exe",TextColor3=Color3.fromRGB(255,83,112),
+ TextSize=17,TextXAlignment=Enum.TextXAlignment.Left
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.9.1 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="SKINWALKER / v0.10.0 TEST",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -488,10 +488,10 @@ local function headButton(text,offset,fn)
  corner(b,7)
  con(b.MouseButton1Click:Connect(fn))
 end
-headButton("—",-55,function() panel.Visible=false openButton.Visible=true end)
-headButton("×",-28,function() if stop then stop() end end)
+headButton("-",-55,function() panel.Visible=false openButton.Visible=true end)
+headButton("X",-28,function() if stop then stop() end end)
 -- Refresh the script IN THE SAME GAME, without recopying a new URL to Android.
-headButton("↻",-82,function()
+headButton("R",-82,function()
  if env.NOVA_SKINWALKER_REFRESHING then
   setStatus("NOVA уже проверяет обновление",5)
   return
@@ -593,7 +593,7 @@ local backButton=obj("TextButton",{
 corner(backButton,6)
 local pageHost=obj("Frame",{
  BackgroundTransparency=1,ClipsDescendants=true,
- Position=UDim2.fromOffset(9,66),Size=UDim2.new(1,-18,1,-141)
+ Position=UDim2.fromOffset(9,66),Size=UDim2.new(1,-18,1,-122)
 },panel)
 local function makePage(name)
  local sc=obj("ScrollingFrame",{
@@ -641,8 +641,8 @@ local function showPage(name)
 end
 con(backButton.MouseButton1Click:Connect(function()showPage(currentPage=="advanced" and "settings" or "home")end))
 statusLine=obj("TextLabel",{
- BackgroundColor3=Color3.fromRGB(31,26,38),BorderSizePixel=0,
- Size=UDim2.new(1,-18,0,64),Position=UDim2.new(0,9,1,-69),
+ BackgroundColor3=Color3.fromRGB(26,24,30),BorderSizePixel=0,
+ Size=UDim2.new(1,-18,0,45),Position=UDim2.new(0,9,1,-50),
  Text="NOVA: загружаю...",TextSize=10,
  TextColor3=Color3.fromRGB(230,216,231),
  Font=Enum.Font.Code,TextWrapped=true,
@@ -655,7 +655,7 @@ obj("UIPadding",{
 local lootHud=obj("TextButton",{
  Name="LootScannerRadar",Size=UDim2.fromOffset(192,75),
  Position=UDim2.new(1,-201,0,77),
- BackgroundColor3=Color3.fromRGB(28,19,37),
+ BackgroundColor3=Color3.fromRGB(25,23,29),
  BackgroundTransparency=.16,BorderSizePixel=0,
  Text="",AutoButtonColor=false,Visible=false
 },gui)
@@ -743,8 +743,8 @@ local order=0
 local function row(label,click)
  order=order+1
  local b=obj("TextButton",{
-  LayoutOrder=order,BackgroundColor3=Color3.fromRGB(38,32,46),
-  BorderSizePixel=0,Size=UDim2.new(1,-2,0,29),
+  LayoutOrder=order,BackgroundColor3=Color3.fromRGB(30,29,35),
+  BorderSizePixel=0,Size=UDim2.new(1,-2,0,32),
   Text="  "..label,TextSize=11,
   TextColor3=Color3.fromRGB(247,238,244),
   Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
@@ -784,7 +784,7 @@ end
 
 -- One primary control per function; independent flags remain in advanced settings.
 local function modeRow(label,states)
- local b
+ local b,chip
  local function current()
   for i,state in ipairs(states) do
    local match=true
@@ -797,10 +797,12 @@ local function modeRow(label,states)
  end
  local function draw()
   local state=states[current()]
-  b.Text="  "..label..": "..(state and state.label or "Свой режим")
-  b.TextColor3=state and state.off and Color3.fromRGB(209,196,211)
+  chip.Text=state and state.label or "Свой режим"
+  chip.TextColor3=state and state.off and Color3.fromRGB(170,165,175)
    or state and state.warning and Color3.fromRGB(255,194,116)
    or Color3.fromRGB(255,151,173)
+  chip.BackgroundColor3=state and state.off and Color3.fromRGB(46,45,52)
+   or Color3.fromRGB(73,31,45)
  end
  b=row("",function()
   local index=current()
@@ -808,12 +810,99 @@ local function modeRow(label,states)
   for key,value in pairs(state.flags) do cfg[key]=value end
   redrawToggles()
  end)
+ b.Text=""
+ obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(9,0),
+  Size=UDim2.new(1,-115,1,0),Text=label,Font=Enum.Font.GothamMedium,TextSize=11,
+  TextColor3=Color3.fromRGB(240,235,240),TextXAlignment=Enum.TextXAlignment.Left,
+  TextTruncate=Enum.TextTruncate.AtEnd},b)
+ chip=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(73,31,45),BorderSizePixel=0,
+  Position=UDim2.new(1,-103,0,5),Size=UDim2.fromOffset(96,22),
+  Font=Enum.Font.GothamBold,TextSize=10,Text=""},b)
+ corner(chip,6)
  toggleViews[label]=toggleViews[label] or {}
  table.insert(toggleViews[label],draw)
  draw()
  return b
 end
 scroll=pages.home
+-- Read only. No inventory slot assumptions, no guessed quota.
+local hudHints={}
+local hudCard=obj("Frame",{LayoutOrder=-10,Size=UDim2.new(1,-2,0,86),
+ BackgroundColor3=Color3.fromRGB(28,24,31),BorderSizePixel=0},scroll)
+corner(hudCard,8)
+local function hudLabel(x,y,w,txt)
+ return obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.new(x,8,y,0),
+  Size=UDim2.new(w,-16,0,20),Text=txt,Font=Enum.Font.GothamMedium,TextSize=11,
+  TextColor3=Color3.fromRGB(255,170,186),TextXAlignment=Enum.TextXAlignment.Left,
+  TextTruncate=Enum.TextTruncate.AtEnd},hudCard)
+end
+local floorLabel=hudLabel(0,.04,.48,"ЭТАЖ: —")
+local bagLabel=hudLabel(.48,.04,.52,"РЮКЗАК: —")
+local quotaLabel=hudLabel(0,.30,1,"КВОТА: —")
+local track=obj("Frame",{BackgroundColor3=Color3.fromRGB(57,42,49),BorderSizePixel=0,
+ Position=UDim2.fromOffset(8,51),Size=UDim2.new(1,-16,0,6),ClipsDescendants=true},hudCard)
+corner(track,3)
+local fill=obj("Frame",{BackgroundColor3=Color3.fromRGB(236,70,100),BorderSizePixel=0,
+ Size=UDim2.fromScale(0,1)},track)
+corner(fill,3)
+local note=hudLabel(0,.71,1,"Ожидаю данные HUD")
+note.TextSize=10
+local function readGameHud()
+ local data,conflict={},{}
+ local function put(k,v)
+  if conflict[k] then return end
+  if data[k] and data[k]~=v then data[k]=nil conflict[k]=true else data[k]=v end
+ end
+ local hints={}
+ for _,it in ipairs(playerGui:GetDescendants()) do
+  if (it:IsA("TextLabel") or it:IsA("TextButton")) and not it:IsDescendantOf(gui) then
+   local node,visible=it,true
+   while node and node~=playerGui do
+    if (node:IsA("GuiObject") and not node.Visible) or (node:IsA("ScreenGui") and not node.Enabled) then visible=false break end
+    node=node.Parent
+   end
+   if visible then
+    local t=it.Text:upper():gsub("<[^>]+>","")
+    local path=it:GetFullName()
+    if #t<=120 then
+     local f=t:match("^%s*FLOOR%s*[:#%-]?%s*(%d+)%s*$")
+     if f then put("floor",tonumber(f)) end
+     local a,b=t:match("%$%s*([%d,]+)%s*/%s*%$%s*([%d,]+)")
+     if a and b then
+      a=tonumber((a:gsub(",",""))) b=tonumber((b:gsub(",","")))
+      if a and b and b>0 then put("quota",a.."/"..b) end
+     end
+     local used,cap=t:match("BACKPACK%s*:?%s*(%d+)%s*/%s*(%d+)")
+     if not used then used,cap=t:match("INVENTORY%s*:?%s*(%d+)%s*/%s*(%d+)") end
+     if not used and hasAny(path:lower(),{"inventory","backpack","hotbar"}) then
+      used,cap=t:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+     end
+     if used and tonumber(cap)>0 and tonumber(cap)<=100 and tonumber(used)<=tonumber(cap) then put("bag",used.."/"..cap) end
+     if #hints<20 and (hasAny(t:lower(),{"floor","quota","backpack","inventory","get up the stairs","drop","hands are full"}) or
+       hasAny(path:lower(),{"inventory","hotbar","backpack","quota","floorcounter"})) then
+      hints[#hints+1]=path:sub(-105).." = "..t:sub(1,90)
+     end
+    end
+   end
+  end
+ end
+ hudHints=hints
+ floorLabel.Text="ЭТАЖ: "..tostring(data.floor or "—")
+ bagLabel.Text="РЮКЗАК: "..(data.bag or "—")
+ if data.quota then
+  local q,goal=data.quota:match("^(%d+)/(%d+)$")
+  q=tonumber(q) goal=tonumber(goal)
+  if q and goal and goal>0 then
+   quotaLabel.Text="КВОТА: $"..q.." / $"..goal
+   fill.Size=UDim2.fromScale(math.clamp(q/goal,0,1),1)
+   note.Text=q>=goal and "Квота выполнена" or ("Осталось $"..(goal-q))
+   return
+  end
+ end
+ quotaLabel.Text="КВОТА: —"
+ fill.Size=UDim2.fromScale(0,1)
+ note.Text="Квота не определена"
+end
 modeRow("Детектор угроз",{
  {label="Выкл",off=true,flags={monster=false,nearby=false}},
  {label="ESP",flags={monster=true,nearby=false}},
@@ -835,6 +924,10 @@ modeRow("Скорость",{
  {label="24",flags={speed=true,speedValue=24}},
  {label="28",flags={speed=true,speedValue=28}},
  {label="32",flags={speed=true,speedValue=32}}
+})
+modeRow("AutoDoor",{
+ {label="Выкл",off=true,flags={autoDoor=false}},
+ {label="Тест",warning=true,flags={autoDoor=true}}
 })
 modeRow("Fullbright",{
  {label="Выкл",off=true,flags={fullbright=false}},
@@ -862,7 +955,15 @@ end)
 
 -- All three old diagnostic actions are consolidated into a single report.
 local reportBox
+local doorAttempts=0
+local function exactDoorOpen(p)
+ if not p or not p.Parent or not p.Enabled then return false end
+ local action=p.ActionText:lower():match("^%s*(.-)%s*$")
+ local object=p.ObjectText:lower():match("^%s*(.-)%s*$")
+ return (action=="open" and object=="door") or action=="open door"
+end
 row("Диагностика",function()
+ readGameHud()
  local models,ps,keys={},0,{}
  local seen={}
  for _,it in ipairs(workspace:GetDescendants()) do
@@ -894,6 +995,16 @@ row("Диагностика",function()
    if isLootClick(c) then lootClicks=lootClicks+1 end
   end
  end
+ local doorRows={}
+ local doorCount=0
+ for p in pairs(prompts) do
+  if p.Parent and hasAny(promptInfo(p),{"door","двер"}) then
+   doorCount=doorCount+1
+   if #doorRows<8 then
+    doorRows[#doorRows+1]=p:GetFullName():sub(-100).." | "..p.ActionText.." / "..p.ObjectText.." | enabled="..tostring(p.Enabled)
+   end
+  end
+ end
  local best=lastBestLoot
  local report="NOVA "..NOVA_VERSION..
   "\nPlaceId: "..tostring(game.PlaceId)..
@@ -907,7 +1018,10 @@ row("Диагностика",function()
   "\nLoot clicks: "..lootClicks..
   " | ClickAPI: "..tostring(type(fireclickdetector)=="function")..
   "\nTop: "..(best and (best.name.." / "..tostring(best.price)) or "no known prices")..
-  "\n"..table.concat(named,"\n")
+  "\n"..table.concat(named,"\n")..
+  "\nDoor prompts: "..doorCount.." | attempts: "..doorAttempts..
+  "\n"..table.concat(doorRows,"\n")..
+  "\nHUD candidates (visible):\n"..table.concat(hudHints,"\n")
  local copied=false
  if type(setclipboard)=="function" then copied=pcall(setclipboard,report) end
  reportBox.Text=report
@@ -976,7 +1090,7 @@ toggle("Подписи объектов","labels")
 row("Тонкая настройка режимов  >",function()showPage("advanced")end)
 order=order+1
 reportBox=obj("TextBox",{
- LayoutOrder=order,Visible=false,Size=UDim2.new(1,-2,0,300),
+ LayoutOrder=order,Visible=false,Size=UDim2.new(1,-2,0,440),
  BackgroundColor3=Color3.fromRGB(25,21,32),BorderSizePixel=0,
  Text="",TextEditable=false,ClearTextOnFocus=false,MultiLine=true,
  Font=Enum.Font.Code,TextSize=10,TextWrapped=true,
@@ -1334,6 +1448,33 @@ local function scan()
  end
 
 end
+-- Exact OPEN / DOOR only; never simulate keyboard or touch.
+local doorTimes=setmetatable({},{__mode="k"})
+local function autoDoor()
+ if not cfg.autoDoor or type(fireproximityprompt)~="function" then return end
+ local root=getRoot()
+ local hum=getHum()
+ if not root or not hum or hum.Health<=0 or hum.MoveDirection.Magnitude<.15 then return end
+ local now=os.clock()
+ local best,bestDist=nil,math.huge
+ for p in pairs(prompts) do
+  if exactDoorOpen(p) and now-(doorTimes[p] or -100)>3 then
+   local pos=interactionPos(p)
+   if pos then
+    local delta=Vector3.new(pos.X-root.Position.X,0,pos.Z-root.Position.Z)
+    local dist=interactionDistance(p,root)
+    if dist<=math.min(p.MaxActivationDistance,6) and dist<bestDist and
+       (delta.Magnitude<.5 or hum.MoveDirection:Dot(delta.Unit)>.55) then
+     best,bestDist=p,dist
+    end
+   end
+  end
+ end
+ if best and exactDoorOpen(best) then
+  doorTimes[best]=now
+  if pcall(fireproximityprompt,best) then doorAttempts=doorAttempts+1 end
+ end
+end
 local function autoCollect()
  if not cfg.collect then return end
  local hasPromptAPI=type(fireproximityprompt)=="function"
@@ -1442,6 +1583,7 @@ task.spawn(function()
  local lastCollect=-100
  local lastEffects=-100
  local lastRadar=-100
+ local lastHud=-100
  while active do
   local ok,err=pcall(function()
    local now=os.clock()
@@ -1452,6 +1594,11 @@ task.spawn(function()
    if now-lastCollect>1.3 then
     lastCollect=now
     autoCollect()
+   end
+   autoDoor()
+   if now-lastHud>1.5 then
+    lastHud=now
+    readGameHud()
    end
    if now-lastEffects>.8 then
     lastEffects=now
@@ -1487,4 +1634,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.9.1 SAFE launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.0 TEST launched; PlaceId:",game.PlaceId)
