@@ -1,9 +1,10 @@
--- NOVA SKINWALKER v0.8.2 SAFE (clear legacy GUI + verified refreshing)
+-- NOVA SKINWALKER v0.9.0 SAFE (value scanner 2.0, guided item radar)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
 local Players=game:GetService("Players")
 local Lighting=game:GetService("Lighting")
+local CollectionService=game:GetService("CollectionService")
 local UIS=game:GetService("UserInputService")
 local RunService=game:GetService("RunService")
 local player=Players.LocalPlayer
@@ -20,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.8.2 SAFE"
+local NOVA_VERSION="v0.9.0 SAFE"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -35,13 +36,18 @@ local clickDetectors={}
 local clickTimes={}
 local lastBestLoot=nil
 local latestLootCandidates={}
+local lootRadarTarget=nil
+local lootRadarPriced=0
+local lootRadarFloor=0
+local lootRadarUncertain=0
+local lootRadarUpdated=0
 local liftZones={}
 local manualLiftCenter=typeof(env.NOVA_SKINWALKER_LIFT_POSITION)=="Vector3" and env.NOVA_SKINWALKER_LIFT_POSITION or nil
 local liftSkipped=0
 local statusLine
 local debugUntil=0
 local cfg={
- monster=true,loot=true,topLoot=true,elevator=true,players=false,nearby=true,labels=false,
+ monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
  collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
@@ -59,6 +65,7 @@ local colors={
  unknown=Color3.fromRGB(237,153,95),
  loot=Color3.fromRGB(255,225,0),
  top=Color3.fromRGB(235,75,255),
+ unverified=Color3.fromRGB(175,160,169),
  elevator=Color3.fromRGB(117,204,255),
  player=Color3.fromRGB(115,231,184)
 }
@@ -130,7 +137,28 @@ local function isLootPrompt(p)
 end
 
 -- Only compare prices that the game actually replicates to the client.
-local priceKeys={"SellValue","SellPrice","LootValue","ItemValue","Worth","Price","CashValue","MoneyValue","Value"}
+local priceKeys={"SellValue","SellPrice","LootValue","ItemValue","Worth","Price",
+ "CashValue","MoneyValue","Value","ScrapValue","SellAmount","ItemPrice","SellFor"}
+local normalizedPriceKeys={}
+for _,key in ipairs(priceKeys) do
+ normalizedPriceKeys[key:lower():gsub("[^%w]","")]=true
+end
+local negativeItemNames={"elevator","lift","door","button","switch","lever","shop","store",
+ "terminal","control","lamp","light","chair","wall","floor","ceiling","furniture",
+ "desk","table","shelf","counter","window","cabinet","bed","bedframe",
+ "лифт","двер","кнопк","рычаг","магазин","стол","полк","стен","потол"}
+local function isStaticFurniture(name)
+ if hasAny(name,{"collectable","collectible"}) then return false end
+ return hasAny(name,negativeItemNames)
+end
+local function lootFlag(node)
+ if not node then return false end
+ for _,key in ipairs({"IsLoot","Loot","IsValuable","Valuable","Pickup",
+                      "Collectible","IsItem","Sellable","CanPickup"}) do
+  if node:GetAttribute(key)==true then return true end
+ end
+ return false
+end
 local function validPrice(v)
  if type(v)=="string" then
   v=v:gsub(",",""):gsub("%s",""):gsub("%$","")
@@ -139,29 +167,56 @@ local function validPrice(v)
  if type(v)=="number" and v==v and v>0 and v<1e12 then return v end
  return nil
 end
+local function priceValueFor(node,key)
+ local v=validPrice(node:GetAttribute(key))
+ if v then return v end
+ local child=node:FindFirstChild(key)
+ if child and child:IsA("ValueBase") then
+  local ok,value=pcall(function()return child.Value end)
+  if ok then return validPrice(value) end
+ end
+ return nil
+end
 local function directPrice(node)
  if not node then return nil end
  for _,key in ipairs(priceKeys) do
-  local x=validPrice(node:GetAttribute(key))
-  if x then return x end
-  local child=node:FindFirstChild(key)
-  if child and child:IsA("ValueBase") then
+  local value=priceValueFor(node,key)
+  if value then return value end
+ end
+ -- Support common casing conventions: sell_value, sellValue, Sell Price.
+ for key,value in pairs(node:GetAttributes()) do
+  if normalizedPriceKeys[tostring(key):lower():gsub("[^%w]","")] then
+   local amount=validPrice(value)
+   if amount then return amount end
+  end
+ end
+ for _,child in ipairs(node:GetChildren()) do
+  if child:IsA("ValueBase") and
+     normalizedPriceKeys[child.Name:lower():gsub("[^%w]","")] then
    local ok,value=pcall(function()return child.Value end)
    if ok then
-    local v=validPrice(value)
-    if v then return v end
+    local amount=validPrice(value)
+    if amount then return amount end
    end
   end
  end
- local folder=node:FindFirstChild("Stats") or node:FindFirstChild("Data") or node:FindFirstChild("Values")
- if folder then
-  for _,key in ipairs(priceKeys) do
-   local child=folder:FindFirstChild(key)
-   if child and child:IsA("ValueBase") then
-    local ok,value=pcall(function()return child.Value end)
-    if ok then
-     local v=validPrice(value)
-     if v then return v end
+ for _,folderName in ipairs({"Stats","Data","Values","ItemData","Info"}) do
+  local folder=node:FindFirstChild(folderName)
+  if folder then
+   for _,child in ipairs(folder:GetChildren()) do
+    if child:IsA("ValueBase") and
+       normalizedPriceKeys[child.Name:lower():gsub("[^%w]","")] then
+     local ok,value=pcall(function()return child.Value end)
+     if ok then
+      local amount=validPrice(value)
+      if amount then return amount end
+     end
+    end
+   end
+   for key,value in pairs(folder:GetAttributes()) do
+    if normalizedPriceKeys[tostring(key):lower():gsub("[^%w]","")] then
+     local amount=validPrice(value)
+     if amount then return amount end
     end
    end
   end
@@ -172,8 +227,10 @@ local function itemPrice(item)
  local node=item
  for i=1,4 do
   if not node or node==workspace then break end
-  local v=directPrice(node)
-  if v then return v end
+  -- Do not accidentally read the price from a shop, chest or room ancestor.
+  if node~=item and isStaticFurniture(node.Name) then break end
+  local price=directPrice(node)
+  if price then return price end
   node=node.Parent
  end
  return nil
@@ -230,6 +287,77 @@ local function interactionDistance(interaction,root)
  return d
 end
 
+local function scannerClickCandidate(detector)
+ if not detector or not detector.Parent then return false,false end
+ if isLootClick(detector) then return true,true end
+ -- Unknown ClickDetectors on small item-shaped models are shown as *possible*
+ -- loot, but NEVER auto-clicked by the pickup function.
+ local node=detector.Parent
+ local part=interactionPart(detector)
+ if not part or not part:IsDescendantOf(workspace) then return false,false end
+ local ancestor=node
+ local model=nil
+ for i=1,5 do
+  if not ancestor or ancestor==workspace then break end
+  if isStaticFurniture(ancestor.Name) then return false,false end
+  if ancestor:IsA("Model") then
+   if ancestor:FindFirstChildOfClass("Humanoid") then return false,false end
+   if not model then model=ancestor end
+  end
+  ancestor=ancestor.Parent
+ end
+ if not model then return false,false end
+ local ok,size=pcall(function()return model:GetExtentsSize()end)
+ if not ok or not size or size.X>11 or size.Y>11 or size.Z>11 then
+  return false,false
+ end
+ if part.Size.X>11 or part.Size.Y>11 or part.Size.Z>11 then
+  return false,false
+ end
+ return true,false
+end
+local function lootAdornee(from,part,verified)
+ if not from then return part end
+ local node=from
+ if node:IsA("ProximityPrompt") or node:IsA("ClickDetector") then
+  node=node.Parent
+ end
+ if node and node:IsA("Attachment") then node=node.Parent end
+ for i=1,3 do
+  if not node or node==workspace then break end
+  if node:IsA("Tool") then return part end
+  if node:IsA("Model") and not node:FindFirstChildOfClass("Humanoid") and
+     not isStaticFurniture(node.Name) then
+   local ok,size=pcall(function()return node:GetExtentsSize()end)
+   if ok and size and size.X<=13 and size.Y<=13 and size.Z<=13 then
+    -- Choose a model around an actual item, not an entire room.
+    return node
+   end
+  end
+  node=node.Parent
+ end
+ return part
+end
+local function isWorldLoot(node)
+ if not node or not node:IsDescendantOf(workspace) then return false end
+ if isStaticFurniture(node.Name) then return false end
+ local ancestor=node
+ for i=1,5 do
+  if not ancestor or ancestor==workspace then break end
+  if ancestor:IsA("Model") and ancestor:FindFirstChildOfClass("Humanoid") then
+   return false
+  end
+  ancestor=ancestor.Parent
+ end
+ return true
+end
+local function shortMoney(v)
+ if not v then return "?" end
+ if v>=1000000 then return string.format("%.1fm",v/1000000) end
+ if v>=10000 then return string.format("%.1fk",v/1000) end
+ if v%1==0 then return tostring(math.floor(v)) end
+ return string.format("%.1f",v)
+end
 local function isLiftName(name)
  local s=tostring(name or ""):lower()
  return s=="lift" or s=="elevator" or s=="лифт" or
@@ -307,7 +435,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V082_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V090_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -333,7 +461,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8.2 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.9.0 SAFE",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -520,6 +648,93 @@ corner(statusLine,7)
 obj("UIPadding",{
  PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)
 },statusLine)
+local lootHud=obj("TextButton",{
+ Name="LootScannerRadar",Size=UDim2.fromOffset(192,75),
+ Position=UDim2.new(1,-201,0,77),
+ BackgroundColor3=Color3.fromRGB(28,19,37),
+ BackgroundTransparency=.16,BorderSizePixel=0,
+ Text="",AutoButtonColor=false,Visible=false
+},gui)
+corner(lootHud,9)
+obj("UIStroke",{
+ Color=Color3.fromRGB(208,74,136),Thickness=1,Transparency=.22
+},lootHud)
+local lootHudTitle=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,18),
+ Position=UDim2.fromOffset(7,4),Text="СКАНЕР 2.0  •  ЦЕНА",
+ TextColor3=Color3.fromRGB(255,155,192),
+ Font=Enum.Font.GothamBold,TextSize=10,
+ TextXAlignment=Enum.TextXAlignment.Left
+},lootHud)
+local lootHudMain=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,22),
+ Position=UDim2.fromOffset(7,23),
+ Text="Поиск лута...",TextColor3=Color3.fromRGB(255,249,250),
+ Font=Enum.Font.GothamBold,TextSize=13,
+ TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+},lootHud)
+local lootHudInfo=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,18),
+ Position=UDim2.fromOffset(7,48),
+ Text="Нажми: цена / ближайший",TextColor3=Color3.fromRGB(220,194,214),
+ Font=Enum.Font.Gotham,TextSize=10,
+ TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+},lootHud)
+con(lootHud.MouseButton1Click:Connect(function()
+ cfg.guideMode=cfg.guideMode=="price" and "near" or "price"
+ lootHudTitle.Text=cfg.guideMode=="price" and
+  "СКАНЕР 2.0  •  ЦЕНА" or "СКАНЕР 2.0  •  РЯДОМ"
+ -- Recompute the target on the next scan; don't guess where loot is.
+ lootRadarTarget=nil
+ setStatus("Сканер: "..(cfg.guideMode=="price" and
+  "самый дорогой известный лут" or "ближайший лут"),4)
+end))
+local function radarDirection(position)
+ local root=getRoot()
+ local cam=workspace.CurrentCamera
+ if not root or not cam then return "•",0 end
+ local delta=Vector3.new(position.X-root.Position.X,0,
+  position.Z-root.Position.Z)
+ local distance=delta.Magnitude
+ if distance<1 then return "•",distance end
+ local dir=delta.Unit
+ local front=Vector3.new(cam.CFrame.LookVector.X,0,cam.CFrame.LookVector.Z)
+ local right=Vector3.new(cam.CFrame.RightVector.X,0,cam.CFrame.RightVector.Z)
+ if front.Magnitude<.01 or right.Magnitude<.01 then
+  return "•",distance
+ end
+ local angle=math.atan2(dir:Dot(right.Unit),dir:Dot(front.Unit))
+ local arrows={"↑","↗","→","↘","↓","↙","←","↖"}
+ local sector=(math.floor(angle/(math.pi/4)+.5)%8)+1
+ return arrows[sector],distance
+end
+local function updateLootHud()
+ lootHud.Visible=cfg.lootGuide
+ if not cfg.lootGuide then return end
+ lootHudTitle.Text=cfg.guideMode=="near" and
+  "СКАНЕР 2.0  •  РЯДОМ" or "СКАНЕР 2.0  •  ЦЕНА"
+ local target=lootRadarTarget
+ if not target or not target.part or not target.part.Parent or
+     not target.part:IsDescendantOf(workspace) then
+  lootHudMain.Text="Лут на этаже не найден"
+  lootHudInfo.Text=lootRadarPriced>0 and
+   ("С ценой: "..lootRadarPriced.." / "..lootRadarFloor) or
+   "Цены недоступны • ищу предметы"
+  return
+ end
+ local arrow,distance=radarDirection(target.part.Position)
+ local name=tostring(target.name or "Предмет")
+ if #name>17 then name=name:sub(1,16).."…" end
+ lootHudMain.Text=arrow.." "..name.."  "..math.floor(distance+.5).."st"
+ if target.price then
+  lootHudInfo.Text="Цена: "..shortMoney(target.price)..
+   "  |  на этаже: "..lootRadarFloor
+ elseif target.verified then
+  lootHudInfo.Text="Цена неизвестна • предмет найден"
+ else
+  lootHudInfo.Text="Возможно лут • цена неизвестна"
+ end
+end
 local order=0
 local function row(label,click)
  order=order+1
@@ -599,6 +814,7 @@ section("ПОДСВЕТКА")
 toggle("Монстры и NPC: ESP по всей карте","monster")
 toggle("Лут и предметы","loot")
 toggle("Самый дорогой лут на этаже","topLoot")
+toggle("Мини-радар лута (нажми для смены цели)","lootGuide")
 toggle("Лифт / выход","elevator")
 toggle("Настоящие игроки","players")
 toggle("Предупреждение о близком NPC","nearby")
@@ -726,19 +942,33 @@ local topDebug=row("Цена и предметы (проверка)",function()
  local total=#latestLootCandidates
  local withPrice=0
  local tableClicks=0
- for _,c in ipairs(latestLootCandidates) do if c.price then withPrice=withPrice+1 end end
+ local named={}
+ for _,entry in ipairs(latestLootCandidates) do
+  if entry.price then withPrice=withPrice+1 end
+  if #named<8 then
+   named[#named+1]=(entry.verified and "OK:" or "?:")..
+    tostring(entry.name or "object"):sub(1,30)..
+    (entry.price and ("="..shortMoney(entry.price)) or "=?")
+  end
+ end
  for c in pairs(clickDetectors) do
   if c.Parent and isLootClick(c) then tableClicks=tableClicks+1 end
  end
- if best then
-  setStatus("Самый дорогой: "..tostring(best.name):sub(1,38)..
-   "\nЦена: "..tostring(best.price).." | с ценой: "..withPrice.."/"..total..
-   "\nClickAPI: "..(type(fireclickdetector)=="function" and "ДА" or "НЕТ").." | кликов: "..tableClicks,14)
- else
-  setStatus("Цена лута не найдена в доступных данных."..
-   "\nКандидатов: "..total.." | с ценой: "..withPrice..
-   "\nClickAPI: "..(type(fireclickdetector)=="function" and "ДА" or "НЕТ").." | кликов: "..tableClicks,14)
- end
+ local report="NOVA SCANNER 2.0\nPlaceId="..tostring(game.PlaceId)..
+  "\nAll candidates="..total.." priced="..withPrice..
+  " | on floor="..lootRadarFloor.." priced="..lootRadarPriced..
+  " suspected="..lootRadarUncertain..
+  "\nClickDetector loot="..tableClicks..
+  " | fireclickdetector="..tostring(type(fireclickdetector)=="function")..
+  "\nTop="..(best and (best.name.." / "..tostring(best.price)) or "no known prices")..
+  "\nCandidates:\n"..table.concat(named,"\n")
+ local copied=false
+ if type(setclipboard)=="function" then copied=pcall(setclipboard,report) end
+ local topString=best and (best.name..": "..shortMoney(best.price)) or "нет данных о ценах"
+ setStatus("Самый дорогой: "..tostring(topString):sub(1,40)..
+  "\nЦены: "..lootRadarPriced.."/"..lootRadarFloor..
+  " | возможно лут: "..lootRadarUncertain..
+  "\nОтчёт: "..(copied and "скопирован!" or "буфер недоступен"),16)
 end)
 local placeButton=row("Проверить PlaceId",function()
  setStatus("PlaceId: "..tostring(game.PlaceId)..
@@ -858,40 +1088,63 @@ local function scan()
  local maxRange=cfg.range
  local already={}
  local models=workspace:GetDescendants()
- -- Pickable items can use ProximityPrompt, ClickDetector or a dropped Tool.
- -- Do not treat decorative boxes/crates as loot based on their names.
+ -- Pickable objects can use prompts, click detectors, tags or Tool metadata.
+ -- Uncertain click objects are visual hints only, NEVER autoclicked.
  scanLiftZones(models)
  local pickupCandidates={}
  local seenTargets={}
- local function offer(target,part,name,priceNode,position)
-  if not part or not part.Parent then return end
-  if seenTargets[part] then return end
-  seenTargets[part]=true
-  local p=position or part.Position
-  local entry={
+ local function offer(source,part,name,priceNode,position,verified)
+  if not part or not part.Parent or not isWorldLoot(priceNode or part) then return end
+  local target=lootAdornee(source,part,verified)
+  if not target then target=part end
+  local pos=position or part.Position
+  local price=itemPrice(priceNode or target) or itemPrice(target) or itemPrice(part)
+  local entry=seenTargets[target]
+  if entry then
+   if price and (not entry.price or price>entry.price) then entry.price=price end
+   if verified then entry.verified=true end
+   if (pos-me).Magnitude<entry.dist then
+    entry.part=part
+    entry.pos=pos
+    entry.dist=(pos-me).Magnitude
+    entry.name=name or entry.name
+   end
+   return
+  end
+  if #pickupCandidates>=240 then return end
+  entry={
    target=target,part=part,name=name,
-   label="ЛУТ: "..name,
-   pos=p,dist=(p-me).Magnitude,
-   price=itemPrice(priceNode or target) or itemPrice(part)
+   pos=pos,dist=(pos-me).Magnitude,
+   price=price,verified=verified and true or false
   }
+  seenTargets[target]=entry
   pickupCandidates[#pickupCandidates+1]=entry
  end
- if cfg.loot or cfg.topLoot then
+ if cfg.loot or cfg.topLoot or cfg.lootGuide then
   for p in pairs(prompts) do
    if p.Parent and isLootPrompt(p) then
     local part=interactionPart(p)
     local pos=interactionPos(p)
     if part and pos then
-     offer(part,part,p.ObjectText~="" and p.ObjectText or part.Name,p.Parent,pos)
+     offer(p,part,p.ObjectText~="" and p.ObjectText or part.Name,
+      p.Parent,pos,true)
     end
    end
   end
   for detector in pairs(clickDetectors) do
-   if detector.Parent and isLootClick(detector) then
-    local part=interactionPart(detector)
-    local pos=interactionPos(detector)
-    if part and pos then
-     offer(part,part,part.Name,detector.Parent,pos)
+   if detector.Parent then
+    local possible,verified=scannerClickCandidate(detector)
+    if possible then
+     local part=interactionPart(detector)
+     local pos=interactionPos(detector)
+     if part and pos then
+      local name=part.Name
+      if part.Parent and part.Parent:IsA("Model") and
+         not isStaticFurniture(part.Parent.Name) then
+       name=part.Parent.Name
+      end
+      offer(detector,part,name,detector.Parent,pos,verified)
+     end
     end
    end
   end
@@ -900,7 +1153,20 @@ local function scan()
     local part=partOf(thing)
     local owner=thing:FindFirstAncestorOfClass("Model")
     if part and (not owner or not owner:FindFirstChildOfClass("Humanoid")) then
-     offer(thing,part,thing.Name,thing)
+     offer(thing,part,thing.Name,thing,part.Position,true)
+    end
+   elseif (thing:IsA("BasePart") or thing:IsA("Model")) and
+      lootFlag(thing) and isWorldLoot(thing) then
+    local part=partOf(thing)
+    if part then offer(thing,part,thing.Name,thing,part.Position,true) end
+   end
+  end
+  -- Optional Roblox CollectionService tags, if the game uses them.
+  for _,tag in ipairs({"Loot","Valuable","Collectible","Pickup","DroppedItem"}) do
+   for _,thing in ipairs(CollectionService:GetTagged(tag)) do
+    if isWorldLoot(thing) then
+     local part=partOf(thing)
+     if part then offer(thing,part,thing.Name,thing,part.Position,true) end
     end
    end
   end
@@ -910,28 +1176,62 @@ local function scan()
   latestLootCandidates[#latestLootCandidates+1]=entry
  end
  lastBestLoot=nil
- if cfg.topLoot then
-  for _,entry in ipairs(pickupCandidates) do
-   -- All replicated items on the current Y-level, including distant rooms.
-   if entry.price and math.abs(entry.pos.Y-me.Y)<=16 and
+ lootRadarTarget=nil
+ lootRadarPriced=0
+ lootRadarFloor=0
+ lootRadarUncertain=0
+ local nearestVerified=nil
+ local nearestPossible=nil
+ for _,entry in ipairs(pickupCandidates) do
+  -- Approximate same floor: within 12 studs vertically of the player.
+  if math.abs(entry.pos.Y-me.Y)<=12 and
      not liftZoneInside(entry.pos,1) then
-    if not lastBestLoot or entry.price>lastBestLoot.price then
+   lootRadarFloor=lootRadarFloor+1
+   if entry.price then
+    lootRadarPriced=lootRadarPriced+1
+    if not lastBestLoot or entry.price>lastBestLoot.price or
+       (entry.price==lastBestLoot.price and entry.dist<lastBestLoot.dist) then
      lastBestLoot=entry
     end
    end
-  end
-  if lastBestLoot then
-   mark(lastBestLoot.target,lastBestLoot.part,
-    "ТОП: "..lastBestLoot.name.." ("..tostring(lastBestLoot.price)..")",
-    colors.top,"top")
+   if entry.verified then
+    if not nearestVerified or entry.dist<nearestVerified.dist then
+     nearestVerified=entry
+    end
+   else
+    lootRadarUncertain=lootRadarUncertain+1
+    if not nearestPossible or entry.dist<nearestPossible.dist then
+     nearestPossible=entry
+    end
+   end
   end
  end
+ if cfg.guideMode=="near" then
+  lootRadarTarget=nearestVerified or nearestPossible
+ else
+  -- Never call an unknown-price object "the most expensive".
+  lootRadarTarget=lastBestLoot or nearestVerified or nearestPossible
+ end
+ lootRadarUpdated=os.clock()
+ if cfg.topLoot and lastBestLoot then
+  mark(lastBestLoot.target,lastBestLoot.part,
+   "ТОП: "..lastBestLoot.name.." ("..shortMoney(lastBestLoot.price)..")",
+   colors.top,"top")
+ end
  if cfg.loot then
-  table.sort(pickupCandidates,function(a,b)return a.dist<b.dist end)
+  table.sort(pickupCandidates,function(a,b)
+   if a.verified~=b.verified then return a.verified end
+   if a.dist~=b.dist then return a.dist<b.dist end
+   return tostring(a.name)<tostring(b.name)
+  end)
   for _,entry in ipairs(pickupCandidates) do
    if counts.loot>=12 then break end
-   if entry.dist<=maxRange and entry~=lastBestLoot then
-    if mark(entry.target,entry.part,entry.label,colors.loot,"loot") then
+   if entry.dist<=maxRange and (entry~=lastBestLoot or not cfg.topLoot) then
+    local name=(entry.verified and "ЛУТ: " or "ВОЗМОЖНО: ")..entry.name
+    local label=name..(entry.price and
+     (" ("..shortMoney(entry.price)..")") or "")
+    local color=entry.verified and colors.loot or colors.unverified
+    if mark(entry.target,entry.part,label,color,"loot") then
      counts.loot=counts.loot+1
     end
    end
@@ -1119,6 +1419,7 @@ task.spawn(function()
  local lastScan=-100
  local lastCollect=-100
  local lastEffects=-100
+ local lastRadar=-100
  while active do
   local ok,err=pcall(function()
    local now=os.clock()
@@ -1133,6 +1434,10 @@ task.spawn(function()
    if now-lastEffects>.8 then
     lastEffects=now
     updatePlayerEffects()
+   end
+   if now-lastRadar>.32 then
+    lastRadar=now
+    updateLootHud()
    end
    if now>debugUntil then
     local nearest,nearestName=math.huge,""
@@ -1160,4 +1465,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.8.2 SAFE launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.9.0 SAFE launched; PlaceId:",game.PlaceId)
