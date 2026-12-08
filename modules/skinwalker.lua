@@ -22,6 +22,9 @@ local labelsShown=0
 local visualPositions={}
 local prompts={}
 local promptTimes={}
+local liftZones={}
+local manualLiftCenter=nil
+local liftSkipped=0
 local statusLine
 local debugUntil=0
 local cfg={
@@ -86,8 +89,80 @@ local function promptInfo(p)
  return (tostring(p.Name).." "..tostring(p.ActionText).." "..tostring(p.ObjectText).." "..(p.Parent and p.Parent.Name or "")):lower()
 end
 local function isLootPrompt(p)
- local n=promptInfo(p)
- return hasAny(n,words.collect) and not hasAny(n,words.noCollect)
+ -- Trust interactable pickup prompts, NOT generic object names like "crate".
+ if not p or not p.Parent or not p.Enabled then return false end
+ local action=(tostring(p.ActionText).." "..tostring(p.Name)):lower()
+ local full=promptInfo(p)
+ if hasAny(full,words.noCollect) then return false end
+ if hasAny(action,words.collect) then return true end
+ -- Some pickups use a generic "Interact" action and an item-specific prompt name.
+ if hasAny(action,{"interact","use","взаимодейств"}) and
+    hasAny(full,{"medkit","radio","briefcase","scrap","tool","item","phone","loot","предмет"}) then
+  return true
+ end
+ return false
+end
+
+local function isLiftName(name)
+ local s=tostring(name or ""):lower()
+ return s=="lift" or s=="elevator" or s=="лифт" or
+   hasAny(s,{"elevatorfloor","elevatorplatform","liftfloor","liftplatform",
+             "elevator_model","liftmodel","лифтов"})
+end
+
+local function liftZoneInside(point,extra)
+ extra=extra or 0
+ if manualLiftCenter and (point-manualLiftCenter).Magnitude <= 16+extra then
+  return true
+ end
+ for _,zone in ipairs(liftZones) do
+  if zone.type=="box" then
+   local p=zone.cf:PointToObjectSpace(point)
+   if math.abs(p.X)<=zone.size.X*.5+3+extra and
+      math.abs(p.Z)<=zone.size.Z*.5+3+extra and
+      math.abs(p.Y)<=zone.size.Y*.5+7+extra then return true end
+  elseif (point-zone.pos).Magnitude<=zone.radius+extra then
+   return true
+  end
+ end
+ return false
+end
+
+local function scanLiftZones(descendants)
+ table.clear(liftZones)
+ local count=0
+ for _,thing in ipairs(descendants) do
+  if count>=12 then break end
+  if isLiftName(thing.Name) then
+   if thing:IsA("Model") then
+    local ok,cf,size=pcall(function()
+     local f,sz=thing:GetBoundingBox()
+     return f,sz
+    end)
+    if ok and size and size.X<=100 and size.Z<=100 and size.Y<=140 then
+     liftZones[#liftZones+1]={type="box",cf=cf,size=size}
+     count=count+1
+    end
+   elseif thing:IsA("BasePart") then
+    if thing.Size.X<=100 and thing.Size.Z<=100 then
+     liftZones[#liftZones+1]={type="box",cf=thing.CFrame,size=thing.Size}
+     count=count+1
+    end
+   end
+  end
+ end
+ -- Fallback: actual elevator-related prompts even if the lift model is named generically.
+ if #liftZones==0 then
+  for p in pairs(prompts) do
+   if p.Parent and hasAny(promptInfo(p),{"elevator","lift","лифт"}) then
+    local part=partOf(p.Parent)
+    if part then
+     liftZones[#liftZones+1]={type="sphere",pos=part.Position,radius=17}
+     if #liftZones>=5 then break end
+    end
+   end
+  end
+ end
 end
 local function setStatus(s,hold)
  if statusLine then
@@ -277,6 +352,20 @@ rangeButton=row("Радиус лута / лифта: 100 studs",function()
  rangeButton.Text="  Радиус лута / лифта: "..cfg.range.." studs"
 end)
 section("ДИАГНОСТИКА")
+local manualLiftButton
+manualLiftButton=row("Запомнить зону лифта здесь",function()
+ if manualLiftCenter then
+  manualLiftCenter=nil
+  manualLiftButton.Text="  Запомнить зону лифта здесь"
+  setStatus("Ручная зона лифта очищена",5)
+ else
+  local root=getRoot()
+  if not root then setStatus("Персонаж не найден",5) return end
+  manualLiftCenter=root.Position
+  manualLiftButton.Text="  Убрать ручную зону лифта"
+  setStatus("Лифт отмечен: защита подбора в радиусе 16 studs",7)
+ end
+end)
 local manualReport=""
 local diagnostics=row("Проверить игровые объекты",function()
  local me=getRoot()
@@ -294,7 +383,7 @@ local diagnostics=row("Проверить игровые объекты",functio
   end
  end
  manualReport="NPC: "..(#models>0 and table.concat(models,", ") or "нет")..
-  "\nPrompts: "..ps.." ("..(#keys>0 and table.concat(keys,", ") or "нет")..")"
+  "\nPrompts: "..ps.." | Лифтовых зон: "..#liftZones.. " ("..(#keys>0 and table.concat(keys,", ") or "нет")..")"
  setStatus(manualReport:sub(1,290),12)
 end)
 local placeButton=row("Проверить PlaceId",function()
@@ -348,7 +437,7 @@ local function mark(target,part,label,color,kind)
  if (highlightsByKind[kind] or 0)>=(highlightLimits[kind] or 4) then return false end
  local pos=part.Position
  for _,prior in ipairs(visualPositions) do
-  if prior.kind==kind and (prior.pos-pos).Magnitude<3.5 then return false end
+  if prior.kind==kind and (prior.pos-pos).Magnitude<(kind=="loot" and 1.2 or 3.5) then return false end
  end
  local isLoot=kind=="loot"
  local h=obj("Highlight",{
@@ -406,38 +495,58 @@ local function scan()
  local maxRange=cfg.range
  local already={}
  local models=workspace:GetDescendants()
- -- Prioritize loot so highlights are not exhausted by NPCs.
- local seenTarget={}
- for _,thing in ipairs(models) do
-  if (cfg.loot or cfg.elevator) and
-    (thing:IsA("Model") or thing:IsA("BasePart")) and not seenTarget[thing] then
-   local nm=thing.Name
-   local kind=hasAny(nm,words.elevator) and "elevator" or
-     (hasAny(nm,words.loot) and "loot" or nil)
-   if kind and cfg[kind] and counts[kind]<(kind=="loot" and 12 or 3) then
-    -- Avoid tagging every part of a recognized model.
-    if not (thing:IsA("BasePart") and thing.Parent and
-      thing.Parent:IsA("Model") and hasAny(thing.Parent.Name,words.loot)) then
-     local part=partOf(thing)
-     if part and (part.Position-me).Magnitude<=maxRange then
-      mark(thing,part,(kind=="loot" and "ЛУТ: " or "ЛИФТ/ВЫХОД: ")..nm,colors[kind],kind)
-      counts[kind]=counts[kind]+1
-      seenTarget[thing]=true
-     end
+ -- Pickable objects must have an actual pickup interaction or be a Tool in the world.
+ -- Decorative crates/chests are no longer treated as loot based on their names.
+ scanLiftZones(models)
+ local pickupCandidates={}
+ local seenTargets={}
+ if cfg.loot then
+  for p in pairs(prompts) do
+   if p.Parent and isLootPrompt(p) then
+    local part=partOf(p.Parent)
+    if part and (part.Position-me).Magnitude<=maxRange and not seenTargets[part] then
+     seenTargets[part]=true
+     pickupCandidates[#pickupCandidates+1]={
+      target=part,part=part,
+      label="ПОДБОР: "..(p.ObjectText~="" and p.ObjectText or part.Name),
+      dist=(part.Position-me).Magnitude
+     }
     end
    end
   end
+  for _,thing in ipairs(models) do
+   if thing:IsA("Tool") and thing:IsDescendantOf(workspace) then
+    local part=partOf(thing)
+    local owner=thing:FindFirstAncestorOfClass("Model")
+    if part and (not owner or not owner:FindFirstChildOfClass("Humanoid")) and
+      not seenTargets[part] and (part.Position-me).Magnitude<=maxRange then
+     seenTargets[part]=true
+     pickupCandidates[#pickupCandidates+1]={
+      target=thing,part=part,label="ПРЕДМЕТ: "..thing.Name,
+      dist=(part.Position-me).Magnitude
+     }
+    end
+   end
+  end
+  table.sort(pickupCandidates,function(a,b)return a.dist<b.dist end)
+  for _,entry in ipairs(pickupCandidates) do
+   if counts.loot>=12 then break end
+   if mark(entry.target,entry.part,entry.label,colors.loot,"loot") then
+    counts.loot=counts.loot+1
+   end
+  end
  end
- -- Prompts are useful if the game's loot objects have anonymous model names.
- if cfg.loot then
-  for p in pairs(prompts) do
-   if counts.loot>=12 or (highlightsByKind.loot or 0)>=highlightLimits.loot then break end
-   if p.Parent and p.Enabled and isLootPrompt(p) then
-    local part=partOf(p.Parent)
-    if part and (part.Position-me).Magnitude<=maxRange and not seenTarget[part] then
-     mark(part,part,"ПОДБОР: "..(p.ObjectText~="" and p.ObjectText or p.ActionText),colors.loot,"loot")
-     seenTarget[part]=true
-     counts.loot=counts.loot+1
+ -- Elevator ESP remains separate, still using the user's normal distance setting.
+ if cfg.elevator then
+  for _,thing in ipairs(models) do
+   if counts.elevator>=3 then break end
+   if (thing:IsA("Model") or thing:IsA("BasePart")) and
+      isLiftName(thing.Name) then
+    local part=partOf(thing)
+    if part and (part.Position-me).Magnitude<=maxRange then
+     if mark(thing,part,"ЛИФТ: "..thing.Name,colors.elevator,"elevator") then
+      counts.elevator=counts.elevator+1
+     end
     end
    end
   end
@@ -507,6 +616,10 @@ local function autoCollect()
  local root=getRoot()
  if not root then return end
  local now=os.clock()
+ if cfg.protectElevator and liftZoneInside(root.Position,2) then
+  liftSkipped=liftSkipped+1
+  return -- carrying valuables inside the elevator should be safe
+ end
  local activated=0
  for p in pairs(prompts) do
   if activated>=3 then break end
@@ -515,7 +628,8 @@ local function autoCollect()
    local part=partOf(p.Parent)
    if part then
     local range=math.min(p.MaxActivationDistance or 8,10)
-    if range>0 and (part.Position-root.Position).Magnitude<=range then
+    if range>0 and (part.Position-root.Position).Magnitude<=range and
+      (not cfg.protectElevator or not liftZoneInside(part.Position,1)) then
      promptTimes[p]=now
      local ok=pcall(fireproximityprompt,p)
      if ok then counts.picked=counts.picked+1 activated=activated+1 end
@@ -608,8 +722,8 @@ task.spawn(function()
     end
     local warn=nearest<=35 and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
       "Угроза: конкретный скинволкер не подтверждён"
-    statusLine.Text=string.format("NPC: %d | возможные копии: %d\nЛут: %d | лифт: %d | сбор: %d\n%s",
-     counts.npcs,counts.copies,counts.loot,counts.elevator,counts.picked,warn)
+    statusLine.Text=string.format("NPC: %d | возможные копии: %d\nЛут: %d | лифт: %d | сбор: %d\nЗон лифта: %d | %s",
+     counts.npcs,counts.copies,counts.loot,counts.elevator,counts.picked,#liftZones,warn)
    end
   end)
   if not ok then setStatus("NOVA ошибка: "..tostring(err):sub(1,140),6) end
