@@ -1,4 +1,4 @@
--- NOVA DRILL v0.1 / Drill to Earth's Core (Roblox)
+-- NOVA DRILL v0.2 TEST / Drill to Earth's Core (Roblox)
 -- Independent script: no obfuscation, no remote-event guessing.
 -- Tested statically only; game-specific actions need on-device tests.
 local Players=game:GetService("Players")
@@ -16,10 +16,10 @@ local promptIndex={}
 local originalSpeeds={}
 local cfg={
   oreESP=false,lootESP=false,npcESP=false,
-  autoSwing=false,autoCollect=false,antiAFK=false,
+  autoSwing=false,autoCollect=false,autoChest=false,autoMine=false,killAura=false,antiAFK=false,
   speed=false,walkSpeed=24,espRange=200,swingInterval=.43
 }
-local counts={ore=0,loot=0,npc=0,prompts=0,swings=0,collects=0}
+local counts={ore=0,loot=0,npc=0,prompts=0,swings=0,collects=0,chests=0,aura=0}
 local function track(c) connections[#connections+1]=c return c end
 local function getChar() return player.Character end
 local function getRoot()
@@ -71,7 +71,7 @@ instance("TextLabel",{
 },title)
 instance("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-80,0,15),
- Position=UDim2.fromOffset(6,24),Text="EARTH CORE   •   v0.1 TEST",
+ Position=UDim2.fromOffset(6,24),Text="EARTH CORE   •   v0.2 TEST",
  TextColor3=R,Font=Enum.Font.Gotham,TextSize=10,
  TextXAlignment=Enum.TextXAlignment.Left
 },title)
@@ -163,7 +163,10 @@ local function section(name)
 end
 section("АВТОМАТИЗАЦИЯ")
 toggle("Автоудары киркой", "autoSwing")
+toggle("Автофарм ближайшей руды (тест)","autoMine")
 toggle("Автоподбор через ProximityPrompt","autoCollect")
+toggle("Автосундуки через ProximityPrompt","autoChest")
+toggle("Автоатака NPC мечом (тест)","killAura")
 toggle("Анти-AFK","antiAFK")
 section("ПОДСВЕТКА")
 toggle("ESP руды / минералов","oreESP")
@@ -251,7 +254,7 @@ local debugPrompts=row("Показать ближайшие взаимодейс
 end)
 local copyInfo=row("Версия игры / статус",function()
  report("PlaceId: "..tostring(game.PlaceId)..
- "\nСкрипт: v0.1 TEST • версия игры не проверена в исполнителе.",10)
+ "\nСкрипт: v0.2 TEST • версия игры не проверена в исполнителе.",10)
 end)
 
 -- Drag by touch/mouse; never swallow game input outside the title bar.
@@ -402,26 +405,86 @@ track(workspace.DescendantRemoving:Connect(function(v)
  end
 end))
 local function collectPrompt()
- if not cfg.autoCollect then return end
+ if not (cfg.autoCollect or cfg.autoChest) then return end
  if type(fireproximityprompt)~="function" then return end
  local me=getRoot()
  if not me then return end
  for p in pairs(promptIndex) do
   if p.Parent and p.Enabled then
    local name=(p.ActionText.." "..p.ObjectText.." "..p.Name):lower()
-   local wants=hasWord(name,{"pick up","pickup","collect","grab","loot","take","harvest","подобрать","собрать"})
+   local wants=cfg.autoCollect and hasWord(name,{"pick up","pickup","collect","grab","loot","take","harvest","подобрать","собрать"})
+   local chest=cfg.autoChest and (hasWord(name,{"chest","treasure","сундук","ящик"}) and
+     hasWord(name,{"open","unlock","loot","открыть","вскрыть","collect"}))
    local rejects=hasWord(name,{"buy","sell","purchase","shop","upgrade","trade","купить","продать"})
-   if wants and not rejects then
+   if (wants or chest) and not rejects then
     local holder=p.Parent
     local part=holder:IsA("Attachment") and holder.Parent or holder
     if part and part:IsA("BasePart") then
      local range=math.min(p.MaxActivationDistance or 8,10)
      if (part.Position-me.Position).Magnitude<=range then
       local ok=pcall(fireproximityprompt,p)
-      if ok then counts.collects=counts.collects+1 end
+      if ok then
+       if chest then counts.chests=counts.chests+1
+       else counts.collects=counts.collects+1 end
+      end
      end
     end
    end
+  end
+ end
+end
+
+local mineTarget=nil
+local mineLastScan=-100
+local mineLabel="нет руды"
+local function chooseOreNearby()
+ local me=getRoot()
+ if not me then return nil end
+ local best,bestDist=nil,math.huge
+ local ok,parts=pcall(function()
+  return workspace:GetPartBoundsInRadius(me.Position,32)
+ end)
+ if not ok or not parts then return nil end
+ for _,part in ipairs(parts) do
+  if part:IsA("BasePart") and part.CanCollide and not myOrPlayerItem(part) then
+   local target=part
+   local item=part.Parent
+   local name=(part.Name.." "..(item and item.Name or "")):lower()
+   if hasWord(name,oreWords) and not hasWord(name,{"drill","shop","decor","sword","pickaxe"}) then
+    local offset=part.Position-me.Position
+    local distance=offset.Magnitude
+    if distance<bestDist and math.abs(offset.Y)<11 and distance<32 then
+     best,bestDist=target,distance
+    end
+   end
+  end
+ end
+ return best,bestDist
+end
+local auraLast=-100
+local function attackNearestNPC()
+ local ch=getChar()
+ local root=getRoot()
+ if not ch or not root then return end
+ local weapon=nil
+ for _,tool in ipairs(ch:GetChildren()) do
+  if tool:IsA("Tool") then
+   local name=tool.Name:lower()
+   if hasWord(name,{"sword","blade","saber","sabre","knife","hammer","axe","меч","клинок"}) then
+    weapon=tool break
+   end
+  end
+ end
+ if not weapon then return end
+ local nearby=workspace:GetPartBoundsInRadius(root.Position,11)
+ for _,p in ipairs(nearby) do
+  local m=p:FindFirstAncestorOfClass("Model")
+  local hum=m and m:FindFirstChildOfClass("Humanoid")
+  if hum and hum.Health>0 and not Players:GetPlayerFromCharacter(m) and
+    m~=ch and (p.Position-root.Position).Magnitude<=10 then
+   local ok=pcall(function()weapon:Activate()end)
+   if ok then counts.aura=counts.aura+1 end
+   return
   end
  end
 end
@@ -457,7 +520,20 @@ task.spawn(function()
     lastESP=now
     refreshESP()
    end
-   if cfg.autoSwing and now-lastPick>=cfg.swingInterval then
+   if cfg.autoMine and now-mineLastScan>4 then
+    mineLastScan=now
+    mineTarget=chooseOreNearby()
+    mineLabel=mineTarget and mineTarget.Name or "нет руды в радиусе 32"
+   end
+   if cfg.autoMine and mineTarget and mineTarget.Parent then
+    local root=getRoot()
+    local hum=getHum()
+    if root and hum then
+     local d=(mineTarget.Position-root.Position).Magnitude
+     if d>8 and d<35 then hum:MoveTo(mineTarget.Position) end
+    end
+   end
+   if (cfg.autoSwing or cfg.autoMine) and now-lastPick>=cfg.swingInterval then
     lastPick=now
     local tool=findTool()
     if tool then
@@ -469,9 +545,13 @@ task.spawn(function()
      end
     end
    end
-   if cfg.autoCollect and now-lastCollect>=.85 then
+   if (cfg.autoCollect or cfg.autoChest) and now-lastCollect>=.85 then
     lastCollect=now
     collectPrompt()
+   end
+   if cfg.killAura and now-auraLast>=.5 then
+    auraLast=now
+    attackNearestNPC()
    end
    local hum=getHum()
    if cfg.speed and hum then
@@ -486,8 +566,8 @@ task.spawn(function()
     if p.Parent then counts.prompts=counts.prompts+1 end
    end
    if status and os.clock()>statusHoldUntil then
-    status.Text=string.format("Кирка: %s | Prompt API: %s\nESP: %d руда / %d лут / %d NPC\nУдары: %d | подбор: %d | prompts: %d",
-       pickName,support,counts.ore,counts.loot,counts.npc,counts.swings,counts.collects,counts.prompts)
+    status.Text=string.format("Кирка: %s | Prompt API: %s\nESP: %d руда / %d лут / %d NPC\nУдары: %d | сбор: %d | сундуки: %d | атаки: %d",
+       pickName,support,counts.ore,counts.loot,counts.npc,counts.swings,counts.collects,counts.chests,counts.aura)
    end
   end)
   if not ok then status.Text="NOVA ошибка: "..tostring(e):sub(1,145) end
