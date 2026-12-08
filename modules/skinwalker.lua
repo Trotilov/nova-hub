@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.4 TEST (atlas layout and persistent mascots; UI-only)
+-- NOVA SKINWALKER v0.10.5 TEST (directional proximity warning)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.4 TEST"
+local NOVA_VERSION="v0.10.5 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0104_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0105_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -558,7 +558,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.4",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.5",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1123,7 +1123,8 @@ end
 modeRow("Детектор угроз",{
  {label="Выкл",off=true,flags={monster=false,nearby=false}},
  {label="ESP",flags={monster=true,nearby=false}},
- {label="ESP + сигнал",flags={monster=true,nearby=true}}
+ {label="ESP + сигнал",flags={monster=true,nearby=true}},
+ {label="Сигнал",flags={monster=false,nearby=true}}
 })
 modeRow("Сканер лута",{
  {label="Выкл",off=true,flags={loot=false,topLoot=false,lootGuide=false}},
@@ -1336,7 +1337,7 @@ corner(reportBox,7)
 scroll=pages.advanced
 section("ДЕТЕКТОР УГРОЗ")
 toggle("ESP монстров","monster")
-toggle("Предупреждение о близком NPC","nearby")
+toggle("Плашка угрозы (35 studs)","nearby")
 section("СКАНЕР")
 toggle("ESP лута","loot")
 toggle("Самый дорогой предмет","topLoot")
@@ -1458,6 +1459,66 @@ local function identityMatch(model)
  return false
 end
 local npcCandidates={}
+-- Persistent, non-interactive proximity HUD, independent of the menu and debug messages.
+local threatHud={distance=math.huge,name="",target=nil}
+do
+ local h=threatHud
+ h.frame=obj("Frame",{
+  Name="NOVA_ThreatWarning",Visible=false,Active=false,ZIndex=4,
+  AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-9,0,158),
+  Size=UDim2.fromOffset(192,61),BackgroundColor3=Color3.fromRGB(34,20,29),
+  BackgroundTransparency=.10,BorderSizePixel=0
+ },gui)
+ corner(h.frame,9)
+ h.border=obj("UIStroke",{Color=Color3.fromRGB(230,77,112),Thickness=1.5,Transparency=.12},h.frame)
+ h.title=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(8,3),
+  Size=UDim2.new(1,-16,0,15),Font=Enum.Font.GothamBold,TextSize=10,
+  Text="ВОЗМОЖНАЯ УГРОЗА",TextColor3=Color3.fromRGB(255,154,182),
+  TextXAlignment=Enum.TextXAlignment.Left},h.frame)
+ h.main=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(8,19),
+  Size=UDim2.new(1,-16,0,22),Font=Enum.Font.GothamBold,TextSize=14,
+  Text="",TextColor3=Color3.fromRGB(255,241,247),
+  TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},h.frame)
+ h.info=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(8,41),
+  Size=UDim2.new(1,-16,0,15),Font=Enum.Font.Gotham,TextSize=10,
+  Text="",TextColor3=Color3.fromRGB(222,198,213),
+  TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},h.frame)
+ function h.update()
+  local root,hum=getRoot(),getHum()
+  local best,dist=nil,math.huge
+  if cfg.nearby and root and hum and hum.Health>0 then
+   for _,entry in ipairs(npcCandidates) do
+    if entry.model:IsDescendantOf(workspace) and entry.part:IsDescendantOf(entry.model)
+        and not Players:GetPlayerFromCharacter(entry.model) then
+     local npcHum=entry.model:FindFirstChildOfClass("Humanoid")
+     if not npcHum or npcHum.Health>0 then
+      local d=(entry.part.Position-root.Position).Magnitude
+      if d<dist then best,dist=entry,d end
+     end
+    end
+   end
+  end
+  -- Hysteresis prevents flickering when an NPC crosses the warning radius.
+  local visible=best~=nil and dist<=(h.frame.Visible and 42 or 35)
+  h.distance=visible and dist or math.huge
+  h.name=visible and best.model.Name or ""
+  h.target=visible and best.model or nil
+  h.frame.Visible=visible
+  h.frame.Position=UDim2.new(1,-9,0,cfg.lootGuide and 158 or 77)
+  if not visible then return end
+  local arrow=radarDirection(best.part.Position)
+  local directions={["↑"]="ВПЕРЕДИ",["↗"]="СПЕРЕДИ СПРАВА",["→"]="СПРАВА",
+   ["↘"]="СЗАДИ СПРАВА",["↓"]="СЗАДИ",["↙"]="СЗАДИ СЛЕВА",
+   ["←"]="СЛЕВА",["↖"]="СПЕРЕДИ СЛЕВА",["•"]="РЯДОМ"}
+  local urgent=dist<=15
+  h.title.Text=urgent and "ОЧЕНЬ БЛИЗКО" or "ВОЗМОЖНАЯ УГРОЗА"
+  h.main.Text=arrow.." "..(directions[arrow] or "РЯДОМ").."  ·  "..math.floor(dist+.5).." st"
+  h.main.TextSize=12
+  h.info.Text=(best.danger or best.match) and "Подозрительный NPC" or "NPC — не подтверждён"
+  h.border.Color=urgent and Color3.fromRGB(255,65,91) or Color3.fromRGB(230,133,91)
+  h.title.TextColor3=urgent and Color3.fromRGB(255,127,150) or Color3.fromRGB(255,190,152)
+ end
+end
 local function scan()
  clearVisuals()
  counts.npcs=0 counts.copies=0 counts.monsters=0 counts.loot=0 counts.elevator=0 counts.players=0
@@ -1648,7 +1709,7 @@ local function scan()
  end
  -- Monster/NPC models are checked globally without the loot ESP distance.
  -- StreamingEnabled can still hide distant models not replicated to client.
- if cfg.monster then
+ if cfg.monster or cfg.nearby then
   local suspects={}
   for _,thing in ipairs(models) do
    if thing:IsA("Model") and thing~=getChar() and
@@ -1673,8 +1734,12 @@ local function scan()
    if a.rank~=b.rank then return a.rank<b.rank end
    return a.dist<b.dist
   end)
+  -- Proximity detection must not depend on highlight allocation or its cap.
   for _,entry in ipairs(suspects) do
-   if counts.npcs>=highlightLimits.npc then break end
+   npcCandidates[#npcCandidates+1]=entry
+  end
+  for _,entry in ipairs(suspects) do
+   if not cfg.monster or counts.npcs>=highlightLimits.npc then break end
    local thing=entry.model
    local part=entry.part
    local matching,dangerous=entry.match,entry.danger
@@ -1684,7 +1749,6 @@ local function scan()
      "NPC (НЕ ПРОВЕРЕН): "..thing.Name
    if mark(thing,part,label,col,"npc") then
     counts.npcs=counts.npcs+1
-    npcCandidates[#npcCandidates+1]={model=thing,part=part}
     if matching then counts.copies=counts.copies+1 end
     if dangerous then counts.monsters=counts.monsters+1 end
    end
@@ -1853,32 +1917,22 @@ task.spawn(function()
     lastRadar=now
     updateLootHud()
    end
+   threatHud.update()
+   local nearest,nearestName=threatHud.distance,threatHud.name
+   mascotUI.alert=threatHud.frame.Visible
+   mascotUI.draw()
    if now>debugUntil then
-    local nearest,nearestName=math.huge,""
-    if cfg.nearby then
-     local root=getRoot()
-     if root then
-      for _,entry in ipairs(npcCandidates) do
-       if entry.model.Parent and entry.part.Parent then
-        local d=(entry.part.Position-root.Position).Magnitude
-        if d<nearest then nearest=d nearestName=entry.model.Name end
-       end
-      end
-     end
-    end
-    mascotUI.alert=nearest<=35
-    mascotUI.draw()
-    local warn=nearest<=35 and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
+    local warn=threatHud.frame.Visible and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
       "Угроза: конкретный скинволкер не подтверждён"
     local root=getRoot()
      local paused=cfg.collect and cfg.protectElevator and root and liftZoneInside(root.Position,2)
      statusLine.Text=string.format("NOVA ACTIVE  |  NPC %d  |  ЛУТ %d  |  СБОР %d\n%s",
       counts.npcs,counts.loot,counts.picked,
-      paused and "Автосбор: пауза в лифте" or (nearest<=35 and warn or "Наблюдение активно"))
+      paused and "Автосбор: пауза в лифте" or (threatHud.frame.Visible and warn or "Наблюдение активно"))
    end
   end)
   if not ok then setStatus("NOVA ошибка: "..tostring(err):sub(1,140),6) end
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.4 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.5 TEST launched; PlaceId:",game.PlaceId)
