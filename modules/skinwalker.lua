@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.12.1 TEST (wall noclip ground checks)
+-- NOVA SKINWALKER v0.12.2 TEST (separate pursuit camera shake filter)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.12.1 TEST"
+local NOVA_VERSION="v0.12.2 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,lootArrow=true,valuableOnly=false,noClip=false
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,noCameraShake=true,lootArrow=true,valuableOnly=false,noClip=false
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0121_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0122_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.1",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.2",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1694,7 +1694,7 @@ end
 toggle("AntiDonat / скрыть рекламу","antiDonat")
 toggle("Стрелка к дорогому луту","lootArrow")
 -- Experimental walking-bob filter, local camera only.
-local cameraBob={offsetFrames=0,lateFrames=0,status="ожидание"}
+local cameraBob={offsetFrames=0,lateFrames=0,shakeFrames=0,status="ожидание"}
 do
  local b=cameraBob
  local prefix="NOVA_SKINWALKER_NOCAMBOB_"
@@ -1706,16 +1706,22 @@ do
    hum.CameraOffset=offset
   end
  end
- local function eligible()
-  if not active or not cfg.noCameraBob then return end
+ local function standardCamera()
+  if not active then return end
   local cam,hum=workspace.CurrentCamera,getHum()
   if not cam or not hum or hum.Health<=0 or cam.CameraType~=Enum.CameraType.Custom
-     or cam.CameraSubject~=hum or hum.Sit or hum.FloorMaterial==Enum.Material.Air
-     or hum.MoveDirection.Magnitude<.05 then return end
-  local state=hum:GetState()
-  if state~=Enum.HumanoidStateType.Running then return end
-  if player.CameraMode~=Enum.CameraMode.LockFirstPerson and
-     (cam.CFrame.Position-cam.Focus.Position).Magnitude>1.5 then return end
+     or cam.CameraSubject~=hum or hum.Sit then return end
+  return cam,hum
+ end
+ local function firstPerson(cam)
+  return player.CameraMode==Enum.CameraMode.LockFirstPerson or
+   (cam.CFrame.Position-cam.Focus.Position).Magnitude<=1.5
+ end
+ local function eligible()
+  if not cfg.noCameraBob then return end
+  local cam,hum=standardCamera()
+  if not cam or hum.FloorMaterial==Enum.Material.Air or hum.MoveDirection.Magnitude<.05 then return end
+  if hum:GetState()~=Enum.HumanoidStateType.Running or not firstPerson(cam) then return end
   return cam,hum
  end
  function b.stop()
@@ -1744,19 +1750,30 @@ do
    RunService:BindToRenderStep(prefix.."base",priority+1,function()
     restoreOffset()
     local cam=eligible()
+    if not cam and cfg.noCameraShake then
+     local current=standardCamera()
+     if current and firstPerson(current) then cam=current end
+    end
     if cam then b.cam=cam b.base=cam.CFrame b.focus=cam.Focus end
    end)
    RunService:BindToRenderStep(prefix.."late",Enum.RenderPriority.Last.Value+1,function()
-    local cam=eligible()
+    local cam=standardCamera()
     if not cam or cam~=b.cam or not b.base or not b.focus then return end
+    -- Camera subject/type must still be normal. Do not override scripted cutscenes.
     if (cam.Focus.Position-b.focus.Position).Magnitude>.05 then return end
     local delta=b.base:ToObjectSpace(cam.CFrame)
     local _,angle=delta:ToAxisAngle()
-    -- Reject major scripted camera motion. Preserve the standard look input.
-    if delta.Position.Magnitude<=.45 and math.abs(angle)<=math.rad(4)
-       and (delta.Position.Magnitude>.001 or math.abs(angle)>.001) then
+    local distance=delta.Position.Magnitude
+    angle=math.abs(angle)
+    if distance<=.001 and angle<=.001 then return end
+    if eligible() and distance<=.45 and angle<=math.rad(4) then
      cam.CFrame=b.base
      b.lateFrames=b.lateFrames+1
+    elseif cfg.noCameraShake and distance<=3 and angle<=math.rad(30) then
+     -- Stronger late-render effects, including pursuit shake while standing or running.
+     -- Standard camera rotation is already included in the base sample.
+     cam.CFrame=b.base
+     b.shakeFrames=b.shakeFrames+1
     end
    end)
   end)
@@ -1764,6 +1781,7 @@ do
  end
 end
 toggle("No Camera Bob / без качания","noCameraBob")
+toggle("No Shake / без тряски","noCameraShake")
 local mascotToggle
 local function drawMascotToggle()
  mascotToggle.Text="  Маскоты: "..(cfg.mascots and "Вкл" or "Выкл")
@@ -1912,7 +1930,7 @@ row("Диагностика",function()
  end
  local best=lastBestLoot
  local report="NOVA "..NOVA_VERSION..
-  "\nNo Camera Bob: "..cameraBob.status.." | offset: "..cameraBob.offsetFrames.." | late: "..cameraBob.lateFrames..
+  "\nNo Camera Bob: "..cameraBob.status.." | offset: "..cameraBob.offsetFrames.." | late: "..cameraBob.lateFrames.." | shake: "..cameraBob.shakeFrames..
   "\nAntiDonat: "..antiDonat.report..
   "\nPlaceId: "..tostring(game.PlaceId)..
   "\nNPC: "..(#models>0 and table.concat(models,", ") or "none")..
@@ -2850,4 +2868,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.12.1 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.12.2 TEST launched; PlaceId:",game.PlaceId)
