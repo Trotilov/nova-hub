@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.2 TEST (AntiDonat prompt and sign detection)
+-- NOVA SKINWALKER v0.11.3 TEST (AutoDoor approach correction)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.2 TEST"
+local NOVA_VERSION="v0.11.3 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0112_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0113_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.2",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.3",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1590,11 +1590,39 @@ end)
 -- All three old diagnostic actions are consolidated into a single report.
 local reportBox
 local doorAttempts=0
+local doorInfo={}
+function doorInfo.model(p)
+ local node=p and p.Parent
+ while node and node~=workspace do
+  if node.Parent and node.Parent.Name:lower()=="doors" and node:IsA("Model") then return node end
+  node=node.Parent
+ end
+end
+function doorInfo.approach(p,root,hum)
+ local model=doorInfo.model(p)
+ if not model then return false end
+ local point
+ -- Prefer the fixed frame rather than the rotating leaf or handle.
+ for _,name in ipairs({"Frame","DoorFrame","Doorway","Hinge","Pivot"}) do
+  local it=model:FindFirstChild(name)
+  local part=it and partOf(it)
+  if part and part:IsA("BasePart") then point=part.Position break end
+  if it and it:IsA("Attachment") then point=it.WorldPosition break end
+ end
+ if not point then point=model:GetPivot().Position end
+ local delta=Vector3.new(point.X-root.Position.X,0,point.Z-root.Position.Z)
+ if math.abs(point.Y-root.Position.Y)>7 or delta.Magnitude>7 then return false end
+ return delta.Magnitude<.8 or hum.MoveDirection:Dot(delta.Unit)>.55
+end
 local function exactDoorOpen(p)
  if not p or not p.Parent or not p.Enabled then return false end
- local action=p.ActionText:lower():match("^%s*(.-)%s*$")
- local object=p.ObjectText:lower():match("^%s*(.-)%s*$")
- return (action=="open" and object=="door") or action=="open door"
+ local action=p.ActionText:lower():gsub("<[^>]+>",""):match("^%s*(.-)%s*$")
+ local object=p.ObjectText:lower():gsub("<[^>]+>",""):match("^%s*(.-)%s*$")
+ if (action=="open" and object=="door") or action=="open door" then return true end
+ -- Only explicit opening commands on recognized door models, never Close or a generic toggle.
+ if not doorInfo.model(p) then return false end
+ return action=="open" or action=="open fully" or action=="open door fully"
+  or action=="open fully door" or action=="fully open" or action=="fully open door"
 end
 row("Диагностика",function()
  readGameHud()
@@ -1632,12 +1660,21 @@ row("Диагностика",function()
  end
  local doorRows={}
  local doorCount=0
- for p in pairs(prompts) do
-  if p.Parent and hasAny(promptInfo(p),{"door","двер"}) then
-   doorCount=doorCount+1
-   if #doorRows<8 then
-    doorRows[#doorRows+1]=p:GetFullName():sub(-100).." | "..p.ActionText.." / "..p.ObjectText.." | enabled="..tostring(p.Enabled)
+ do
+  local nearby,root={},getRoot()
+  for p in pairs(prompts) do
+   if p.Parent and (doorInfo.model(p) or hasAny(promptInfo(p),{"door","двер"})) then
+    doorCount=doorCount+1
+    nearby[#nearby+1]={prompt=p,dist=interactionDistance(p,root)}
    end
+  end
+  table.sort(nearby,function(a,b)return a.dist<b.dist end)
+  for i=1,math.min(8,#nearby) do
+   local entry=nearby[i]
+   local p=entry.prompt
+   doorRows[#doorRows+1]=p:GetFullName():sub(-100).." | "..p.ActionText.." / "..p.ObjectText
+    .." | enabled="..tostring(p.Enabled).." | distance="..string.format("%.1f",entry.dist)
+    .." | open="..tostring(exactDoorOpen(p))
   end
  end
  local best=lastBestLoot
@@ -2162,7 +2199,7 @@ local function scan()
  end
 
 end
--- Exact OPEN / DOOR only; never simulate keyboard or touch.
+-- Explicit opening actions only; never close a door or simulate keyboard/touch.
 local doorTimes=setmetatable({},{__mode="k"})
 local function autoDoor()
  if not cfg.autoDoor or type(fireproximityprompt)~="function" then return end
@@ -2177,8 +2214,10 @@ local function autoDoor()
    if pos then
     local delta=Vector3.new(pos.X-root.Position.X,0,pos.Z-root.Position.Z)
     local dist=interactionDistance(p,root)
-    if dist<=math.min(p.MaxActivationDistance,6) and dist<bestDist and
-       (delta.Magnitude<.5 or hum.MoveDirection:Dot(delta.Unit)>.55) then
+    local towardHandle=delta.Magnitude<.5 or hum.MoveDirection:Dot(delta.Unit)>.55
+    local normal=dist<=math.min(p.MaxActivationDistance,6) and towardHandle
+    local throughFrame=not normal and dist<=math.min(p.MaxActivationDistance,7) and doorInfo.approach(p,root,hum)
+    if dist<bestDist and (normal or throughFrame) then
      best,bestDist=p,dist
     end
    end
@@ -2345,4 +2384,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.2 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.3 TEST launched; PlaceId:",game.PlaceId)
