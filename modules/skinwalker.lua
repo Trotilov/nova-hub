@@ -646,6 +646,93 @@ corner(statusLine,7)
 obj("UIPadding",{
  PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)
 },statusLine)
+local lootHud=obj("TextButton",{
+ Name="LootScannerRadar",Size=UDim2.fromOffset(192,75),
+ Position=UDim2.new(1,-201,0,77),
+ BackgroundColor3=Color3.fromRGB(28,19,37),
+ BackgroundTransparency=.16,BorderSizePixel=0,
+ Text="",AutoButtonColor=false,Visible=false
+},gui)
+corner(lootHud,9)
+obj("UIStroke",{
+ Color=Color3.fromRGB(208,74,136),Thickness=1,Transparency=.22
+},lootHud)
+local lootHudTitle=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,18),
+ Position=UDim2.fromOffset(7,4),Text="СКАНЕР 2.0  •  ЦЕНА",
+ TextColor3=Color3.fromRGB(255,155,192),
+ Font=Enum.Font.GothamBold,TextSize=10,
+ TextXAlignment=Enum.TextXAlignment.Left
+},lootHud)
+local lootHudMain=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,22),
+ Position=UDim2.fromOffset(7,23),
+ Text="Поиск лута...",TextColor3=Color3.fromRGB(255,249,250),
+ Font=Enum.Font.GothamBold,TextSize=13,
+ TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+},lootHud)
+local lootHudInfo=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,18),
+ Position=UDim2.fromOffset(7,48),
+ Text="Нажми: цена / ближайший",TextColor3=Color3.fromRGB(220,194,214),
+ Font=Enum.Font.Gotham,TextSize=10,
+ TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+},lootHud)
+con(lootHud.MouseButton1Click:Connect(function()
+ cfg.guideMode=cfg.guideMode=="price" and "near" or "price"
+ lootHudTitle.Text=cfg.guideMode=="price" and
+  "СКАНЕР 2.0  •  ЦЕНА" or "СКАНЕР 2.0  •  РЯДОМ"
+ -- Recompute the target on the next scan; don't guess where loot is.
+ lootRadarTarget=nil
+ setStatus("Сканер: "..(cfg.guideMode=="price" and
+  "самый дорогой известный лут" or "ближайший лут"),4)
+end))
+local function radarDirection(position)
+ local root=getRoot()
+ local cam=workspace.CurrentCamera
+ if not root or not cam then return "•",0 end
+ local delta=Vector3.new(position.X-root.Position.X,0,
+  position.Z-root.Position.Z)
+ local distance=delta.Magnitude
+ if distance<1 then return "•",distance end
+ local dir=delta.Unit
+ local front=Vector3.new(cam.CFrame.LookVector.X,0,cam.CFrame.LookVector.Z)
+ local right=Vector3.new(cam.CFrame.RightVector.X,0,cam.CFrame.RightVector.Z)
+ if front.Magnitude<.01 or right.Magnitude<.01 then
+  return "•",distance
+ end
+ local angle=math.atan2(dir:Dot(right.Unit),dir:Dot(front.Unit))
+ local arrows={"↑","↗","→","↘","↓","↙","←","↖"}
+ local sector=(math.floor(angle/(math.pi/4)+.5)%8)+1
+ return arrows[sector],distance
+end
+local function updateLootHud()
+ lootHud.Visible=cfg.lootGuide
+ if not cfg.lootGuide then return end
+ lootHudTitle.Text=cfg.guideMode=="near" and
+  "СКАНЕР 2.0  •  РЯДОМ" or "СКАНЕР 2.0  •  ЦЕНА"
+ local target=lootRadarTarget
+ if not target or not target.part or not target.part.Parent or
+     not target.part:IsDescendantOf(workspace) then
+  lootHudMain.Text="Лут на этаже не найден"
+  lootHudInfo.Text=lootRadarPriced>0 and
+   ("С ценой: "..lootRadarPriced.." / "..lootRadarFloor) or
+   "Цены недоступны • ищу предметы"
+  return
+ end
+ local arrow,distance=radarDirection(target.pos)
+ local name=tostring(target.name or "Предмет")
+ if #name>17 then name=name:sub(1,16).."…" end
+ lootHudMain.Text=arrow.." "..name.."  "..math.floor(distance+.5).."st"
+ if target.price then
+  lootHudInfo.Text="Цена: "..shortMoney(target.price)..
+   "  |  на этаже: "..lootRadarFloor
+ elseif target.verified then
+  lootHudInfo.Text="Цена неизвестна • предмет найден"
+ else
+  lootHudInfo.Text="Возможно лут • цена неизвестна"
+ end
+end
 local order=0
 local function row(label,click)
  order=order+1
@@ -725,6 +812,7 @@ section("ПОДСВЕТКА")
 toggle("Монстры и NPC: ESP по всей карте","monster")
 toggle("Лут и предметы","loot")
 toggle("Самый дорогой лут на этаже","topLoot")
+toggle("Мини-радар лута (нажми для смены цели)","lootGuide")
 toggle("Лифт / выход","elevator")
 toggle("Настоящие игроки","players")
 toggle("Предупреждение о близком NPC","nearby")
