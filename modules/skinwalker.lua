@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.6.1 TEST (walk speed measuring tool)
+-- NOVA SKINWALKER v0.7 TEST (elevator auto-drop)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -29,11 +29,17 @@ local latestLootCandidates={}
 local liftZones={}
 local manualLiftCenter=nil
 local liftSkipped=0
+local dropState="Автодроп выкл."
+local dropAttempts=0
+local dropConfirmed=0
+local dropBusy=false
+local lastDropAttempt=-100
+local attemptedDropTools=setmetatable({},{__mode="k"})
 local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
+ collect=false,protectElevator=true,autoDrop=false,dropUnknown=false,dropMethod="Auto",fullbright=false,speed=false,speedValue=24,range=100
 }
 local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
 local colors={
@@ -289,7 +295,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V06",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V07",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -315,7 +321,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.6.1",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.7 TEST",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -452,6 +458,18 @@ toggle("Небольшие подписи без фона (макс. 4)","labels
 section("УДОБСТВО")
 toggle("Автоподбор лута","collect")
 toggle("Не собирать в зоне лифта","protectElevator")
+toggle("Автодроп лута в лифте (тест)","autoDrop")
+toggle("Также выгружать обычные Tools","dropUnknown")
+local dropMethodButton
+dropMethodButton=row("Метод дропа: Auto",function()
+ local values={"Auto","UI","Backspace","Q","G","X","R"}
+ local index=1
+ for i,v in ipairs(values) do if v==cfg.dropMethod then index=i break end end
+ cfg.dropMethod=values[index%#values+1]
+ dropMethodButton.Text="  Метод дропа: "..cfg.dropMethod
+ setStatus("Дроп: "..cfg.dropMethod..
+  "\nAuto — кнопка Drop, иначе Backspace.\nРаботает только в отмеченном лифте.",9)
+end)
 toggle("Fullbright","fullbright")
 local speedToggle=toggle("Скорость ходьбы","speed")
 local speedButton
@@ -993,4 +1011,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.6.1 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.7 TEST launched; PlaceId:",game.PlaceId)
