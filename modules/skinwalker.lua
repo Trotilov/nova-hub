@@ -61,6 +61,9 @@ end
 local function partOf(item)
  if not item then return nil end
  if item:IsA("BasePart") then return item end
+ if item:IsA("Tool") then
+  return item:FindFirstChild("Handle") or item:FindFirstChildWhichIsA("BasePart",true)
+ end
  if item:IsA("Attachment") then return partOf(item.Parent) end
  if item:IsA("Model") then
   return item.PrimaryPart or item:FindFirstChild("HumanoidRootPart") or item:FindFirstChildWhichIsA("BasePart",true)
@@ -108,6 +111,15 @@ local function isLiftName(name)
  return s=="lift" or s=="elevator" or s=="лифт" or
    hasAny(s,{"elevatorfloor","elevatorplatform","liftfloor","liftplatform",
              "elevator_model","liftmodel","лифтов"})
+end
+
+local function hasLiftAncestor(instance)
+ local node=instance
+ while node and node~=workspace do
+  if isLiftName(node.Name) then return true end
+  node=node.Parent
+ end
+ return false
 end
 
 local function liftZoneInside(point,extra)
@@ -624,7 +636,8 @@ local function autoCollect()
  for p in pairs(prompts) do
   if activated>=3 then break end
   if p.Parent and p.Enabled and isLootPrompt(p) and
-    now-(promptTimes[p] or -100)>4 then
+    now-(promptTimes[p] or -100)>4 and
+    (not cfg.protectElevator or not hasLiftAncestor(p.Parent)) then
    local part=partOf(p.Parent)
    if part then
     local range=math.min(p.MaxActivationDistance or 8,10)
@@ -722,8 +735,11 @@ task.spawn(function()
     end
     local warn=nearest<=35 and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
       "Угроза: конкретный скинволкер не подтверждён"
-    statusLine.Text=string.format("NPC: %d | возможные копии: %d\nЛут: %d | лифт: %d | сбор: %d\nЗон лифта: %d | %s",
-     counts.npcs,counts.copies,counts.loot,counts.elevator,counts.picked,#liftZones,warn)
+    local root=getRoot()
+     local paused=cfg.protectElevator and root and liftZoneInside(root.Position,2)
+     statusLine.Text=string.format("NPC: %d | копии: %d | лут: %d\nСбор: %d | лифт: %d | зон: %d\n%s",
+      counts.npcs,counts.copies,counts.loot,counts.picked,counts.elevator,#liftZones,
+      paused and "АВТОСБОР: ПАУЗА В ЛИФТЕ" or warn)
    end
   end)
   if not ok then setStatus("NOVA ошибка: "..tostring(err):sub(1,140),6) end
