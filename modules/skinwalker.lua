@@ -635,22 +635,40 @@ local function scan()
  local maxRange=cfg.range
  local already={}
  local models=workspace:GetDescendants()
- -- Pickable objects must have an actual pickup interaction or be a Tool in the world.
- -- Decorative crates/chests are no longer treated as loot based on their names.
+ -- Pickable items can use ProximityPrompt, ClickDetector or a dropped Tool.
+ -- Do not treat decorative boxes/crates as loot based on their names.
  scanLiftZones(models)
  local pickupCandidates={}
  local seenTargets={}
- if cfg.loot then
+ local function offer(target,part,name,priceNode,position)
+  if not part or not part.Parent then return end
+  if seenTargets[part] then return end
+  seenTargets[part]=true
+  local p=position or part.Position
+  local entry={
+   target=target,part=part,name=name,
+   label="ЛУТ: "..name,
+   pos=p,dist=(p-me).Magnitude,
+   price=itemPrice(priceNode or target) or itemPrice(part)
+  }
+  pickupCandidates[#pickupCandidates+1]=entry
+ end
+ if cfg.loot or cfg.topLoot then
   for p in pairs(prompts) do
    if p.Parent and isLootPrompt(p) then
-    local part=partOf(p.Parent)
-    if part and (part.Position-me).Magnitude<=maxRange and not seenTargets[part] then
-     seenTargets[part]=true
-     pickupCandidates[#pickupCandidates+1]={
-      target=part,part=part,
-      label="ПОДБОР: "..(p.ObjectText~="" and p.ObjectText or part.Name),
-      dist=(part.Position-me).Magnitude
-     }
+    local part=interactionPart(p)
+    local pos=interactionPos(p)
+    if part and pos then
+     offer(part,part,p.ObjectText~="" and p.ObjectText or part.Name,p.Parent,pos)
+    end
+   end
+  end
+  for detector in pairs(clickDetectors) do
+   if detector.Parent and isLootClick(detector) then
+    local part=interactionPart(detector)
+    local pos=interactionPos(detector)
+    if part and pos then
+     offer(part,part,part.Name,detector.Parent,pos)
     end
    end
   end
@@ -658,21 +676,41 @@ local function scan()
    if thing:IsA("Tool") and thing:IsDescendantOf(workspace) then
     local part=partOf(thing)
     local owner=thing:FindFirstAncestorOfClass("Model")
-    if part and (not owner or not owner:FindFirstChildOfClass("Humanoid")) and
-      not seenTargets[part] and (part.Position-me).Magnitude<=maxRange then
-     seenTargets[part]=true
-     pickupCandidates[#pickupCandidates+1]={
-      target=thing,part=part,label="ПРЕДМЕТ: "..thing.Name,
-      dist=(part.Position-me).Magnitude
-     }
+    if part and (not owner or not owner:FindFirstChildOfClass("Humanoid")) then
+     offer(thing,part,thing.Name,thing)
     end
    end
   end
+ end
+ table.clear(latestLootCandidates)
+ for _,entry in ipairs(pickupCandidates) do
+  latestLootCandidates[#latestLootCandidates+1]=entry
+ end
+ lastBestLoot=nil
+ if cfg.topLoot then
+  for _,entry in ipairs(pickupCandidates) do
+   -- All replicated items on the current Y-level, including distant rooms.
+   if entry.price and math.abs(entry.pos.Y-me.Y)<=16 and
+     not liftZoneInside(entry.pos,1) then
+    if not lastBestLoot or entry.price>lastBestLoot.price then
+     lastBestLoot=entry
+    end
+   end
+  end
+  if lastBestLoot then
+   mark(lastBestLoot.target,lastBestLoot.part,
+    "ТОП: "..lastBestLoot.name.." ("..tostring(lastBestLoot.price)..")",
+    colors.top,"top")
+  end
+ end
+ if cfg.loot then
   table.sort(pickupCandidates,function(a,b)return a.dist<b.dist end)
   for _,entry in ipairs(pickupCandidates) do
    if counts.loot>=12 then break end
-   if mark(entry.target,entry.part,entry.label,colors.loot,"loot") then
-    counts.loot=counts.loot+1
+   if entry.dist<=maxRange and entry~=lastBestLoot then
+    if mark(entry.target,entry.part,entry.label,colors.loot,"loot") then
+     counts.loot=counts.loot+1
+    end
    end
   end
  end
@@ -752,28 +790,53 @@ local function scan()
 
 end
 local function autoCollect()
- if not cfg.collect or type(fireproximityprompt)~="function" then return end
+ if not cfg.collect then return end
+ local hasPromptAPI=type(fireproximityprompt)=="function"
+ local hasClickAPI=type(fireclickdetector)=="function"
+ if not hasPromptAPI and not hasClickAPI then return end
  local root=getRoot()
  if not root then return end
  local now=os.clock()
  if cfg.protectElevator and liftZoneInside(root.Position,2) then
   liftSkipped=liftSkipped+1
-  return -- carrying valuables inside the elevator should be safe
+  return -- safe when standing in an identified elevator zone
  end
  local activated=0
- for p in pairs(prompts) do
-  if activated>=3 then break end
-  if p.Parent and p.Enabled and isLootPrompt(p) and
-    now-(promptTimes[p] or -100)>4 and
-    (not cfg.protectElevator or not hasLiftAncestor(p.Parent)) then
-   local part=partOf(p.Parent)
-   if part then
-    local range=math.min(p.MaxActivationDistance or 8,10)
-    if range>0 and (part.Position-root.Position).Magnitude<=range and
-      (not cfg.protectElevator or not liftZoneInside(part.Position,1)) then
-     promptTimes[p]=now
-     local ok=pcall(fireproximityprompt,p)
-     if ok then counts.picked=counts.picked+1 activated=activated+1 end
+ if hasPromptAPI then
+  for p in pairs(prompts) do
+   if activated>=4 then break end
+   if p.Parent and p.Enabled and isLootPrompt(p) and
+      now-(promptTimes[p] or -100)>3 and
+      (not cfg.protectElevator or not hasLiftAncestor(p.Parent)) then
+    local pos=interactionPos(p)
+    if pos then
+     local range=math.min(p.MaxActivationDistance or 10,13)
+     if range>0 and interactionDistance(p,root)<=range+.75 and
+        (not cfg.protectElevator or not liftZoneInside(pos,1)) then
+      promptTimes[p]=now
+      local ok=pcall(fireproximityprompt,p)
+      if ok then counts.picked=counts.picked+1 activated=activated+1 end
+     end
+    end
+   end
+  end
+ end
+ -- Tabletop items sometimes expose a ClickDetector instead of a ProximityPrompt.
+ if hasClickAPI and activated<4 then
+  for click in pairs(clickDetectors) do
+   if activated>=4 then break end
+   if click.Parent and isLootClick(click) and
+      now-(clickTimes[click] or -100)>3 and
+      (not cfg.protectElevator or not hasLiftAncestor(click.Parent)) then
+    local pos=interactionPos(click)
+    if pos then
+     local range=math.min(click.MaxActivationDistance or 10,13)
+     if range>0 and interactionDistance(click,root)<=range+.75 and
+        (not cfg.protectElevator or not liftZoneInside(pos,1)) then
+      clickTimes[click]=now
+      local ok=pcall(fireclickdetector,click)
+      if ok then counts.picked=counts.picked+1 activated=activated+1 end
+     end
     end
    end
   end
