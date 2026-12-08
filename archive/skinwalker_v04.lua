@@ -1,0 +1,576 @@
+-- NOVA SKINWALKER v0.4 TEST (global monster ESP)
+-- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
+-- Static build: game object names and server behavior require live testing.
+-- Never treats an unverified NPC as a confirmed skinwalker.
+local Players=game:GetService("Players")
+local Lighting=game:GetService("Lighting")
+local UIS=game:GetService("UserInputService")
+local RunService=game:GetService("RunService")
+local player=Players.LocalPlayer
+if not player then return end
+local env=(type(getgenv)=="function" and getgenv()) or _G
+if type(env.NOVA_SKINWALKER_STOP)=="function" then
+ pcall(env.NOVA_SKINWALKER_STOP)
+end
+local active=true
+local links={}
+local visuals={}
+local highlightsShown=0
+local highlightsByKind={}
+local highlightLimits={npc=24,loot=12,elevator=4,player=12}
+local labelsShown=0
+local visualPositions={}
+local prompts={}
+local promptTimes={}
+local statusLine
+local debugUntil=0
+local cfg={
+ monster=true,loot=true,elevator=true,players=false,nearby=true,labels=false,
+ collect=false,fullbright=false,speed=false,speedValue=24,range=100
+}
+local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
+local colors={
+ suspect=Color3.fromRGB(255,87,108),
+ unknown=Color3.fromRGB(237,153,95),
+ loot=Color3.fromRGB(255,225,0),
+ elevator=Color3.fromRGB(117,204,255),
+ player=Color3.fromRGB(115,231,184)
+}
+local function con(c) links[#links+1]=c return c end
+local function obj(kind,properties,parent)
+ local o=Instance.new(kind)
+ for k,v in pairs(properties or {}) do o[k]=v end
+ o.Parent=parent
+ return o
+end
+local function corner(o,r)
+ return obj("UICorner",{CornerRadius=UDim.new(0,r or 9)},o)
+end
+local function getChar() return player.Character end
+local function getHum()
+ local ch=getChar()
+ return ch and ch:FindFirstChildOfClass("Humanoid")
+end
+local function getRoot()
+ local ch=getChar()
+ return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+local function partOf(item)
+ if not item then return nil end
+ if item:IsA("BasePart") then return item end
+ if item:IsA("Attachment") then return partOf(item.Parent) end
+ if item:IsA("Model") then
+  return item.PrimaryPart or item:FindFirstChild("HumanoidRootPart") or item:FindFirstChildWhichIsA("BasePart",true)
+ end
+ if item.Parent then
+  local parent=item.Parent
+  if parent:IsA("BasePart") or parent:IsA("Model") or parent:IsA("Attachment") then return partOf(parent) end
+ end
+ return nil
+end
+local function hasAny(s,words)
+ s=tostring(s or ""):lower()
+ for _,w in ipairs(words) do
+  if s:find(w,1,true) then return true end
+ end
+ return false
+end
+local words={
+ loot={"scrap","loot","chest","crate","treasure","pickup","collectible","coin","cash","money","valuable","supply","сундук","добыч","ящик","лут"},
+ elevator={"elevator","lift","extract","exit zone","лифт","эвакуац"},
+ monster={"skinwalker","mimic","monster","creature","impostor","enemy","entity","mutant","stalker","монстр"},
+ collect={"collect","take","grab","pick up","pickup","loot","search","забрать","собрать","подобрать","взять"},
+ noCollect={"buy","sell","upgrade","shop","trade","purchase","cost","coin shop","elevator","lift","exit","extract","open door","выйти","купить","продать","двер","лифт"}
+}
+local function promptInfo(p)
+ return (tostring(p.Name).." "..tostring(p.ActionText).." "..tostring(p.ObjectText).." "..(p.Parent and p.Parent.Name or "")):lower()
+end
+local function isLootPrompt(p)
+ local n=promptInfo(p)
+ return hasAny(n,words.collect) and not hasAny(n,words.noCollect)
+end
+local function setStatus(s,hold)
+ if statusLine then
+  statusLine.Text=s
+  debugUntil=os.clock()+(hold or 0)
+ end
+end
+local gui=obj("ScreenGui",{
+ Name="NOVA_SKINWALKER_V04",ResetOnSpawn=false,IgnoreGuiInset=true,
+ DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+},player:WaitForChild("PlayerGui"))
+local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
+ workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
+local panelH=math.max(265,math.min(444,H-22))
+local panel=obj("Frame",{
+ Name="Panel",BackgroundColor3=Color3.fromRGB(15,13,22),BorderSizePixel=0,
+ Size=UDim2.fromOffset(310,panelH),
+ Position=UDim2.new(0,14,.5,-panelH/2),Active=true
+},gui)
+corner(panel,13)
+obj("UIStroke",{
+ Color=Color3.fromRGB(235,62,91),Thickness=1,Transparency=.2
+},panel)
+local header=obj("Frame",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-13,0,45),
+ Position=UDim2.fromOffset(8,5),Active=true
+},panel)
+obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-76,0,26),Position=UDim2.fromOffset(7,0),
+ Font=Enum.Font.GothamBold,Text="NOVA / SKINWALKER",TextColor3=Color3.fromRGB(253,242,245),
+ TextSize=15,TextXAlignment=Enum.TextXAlignment.Left
+},header)
+obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-78,0,16),Position=UDim2.fromOffset(7,25),
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.4 TEST",TextSize=10,
+ TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
+},header)
+local openButton=obj("TextButton",{
+ Visible=false,Size=UDim2.fromOffset(102,34),Position=UDim2.new(0,10,.5,-18),
+ BackgroundColor3=Color3.fromRGB(213,52,79),BorderSizePixel=0,
+ Text="NOVA",TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=14
+},gui)
+corner(openButton,8)
+local stopped=false
+local stop
+local function headButton(text,offset,fn)
+ local b=obj("TextButton",{
+  Position=UDim2.new(1,offset,0,4),Size=UDim2.fromOffset(27,28),
+  Text=text,TextSize=17,Font=Enum.Font.GothamBold,
+  BackgroundColor3=Color3.fromRGB(42,34,46),
+  TextColor3=Color3.new(1,1,1),BorderSizePixel=0
+ },header)
+ corner(b,7)
+ con(b.MouseButton1Click:Connect(fn))
+end
+headButton("—",-62,function() panel.Visible=false openButton.Visible=true end)
+headButton("×",-32,function() if stop then stop() end end)
+con(openButton.MouseButton1Click:Connect(function()
+ panel.Visible=true openButton.Visible=false
+end))
+local sub=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-26,0,29),Position=UDim2.fromOffset(14,50),
+ Text="Монстры и NPC: без лимита дальности.\nЛут и лифт: ограниченный радиус ESP.",
+ TextColor3=Color3.fromRGB(194,177,192),TextSize=10,Font=Enum.Font.Gotham,
+ TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top
+},panel)
+local scroll=obj("ScrollingFrame",{
+ BackgroundTransparency=1,BorderSizePixel=0,
+ Size=UDim2.new(1,-16,1,-181),Position=UDim2.fromOffset(9,83),
+ ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(229,68,95),
+ CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y
+},panel)
+obj("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)},scroll)
+obj("UIPadding",{
+ PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,6),
+ PaddingRight=UDim.new(0,7),PaddingLeft=UDim.new(0,3)
+},scroll)
+statusLine=obj("TextLabel",{
+ BackgroundColor3=Color3.fromRGB(35,29,39),BorderSizePixel=0,
+ Size=UDim2.new(1,-18,0,83),Position=UDim2.new(0,9,1,-90),
+ Text="Запуск...",TextSize=11,TextColor3=Color3.fromRGB(230,216,231),
+ Font=Enum.Font.Code,TextWrapped=true,
+ TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center
+},panel)
+corner(statusLine,8)
+obj("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},statusLine)
+local function row(label,click)
+ local b=obj("TextButton",{
+  BackgroundColor3=Color3.fromRGB(37,32,44),BorderSizePixel=0,
+  Size=UDim2.new(1,-2,0,34),Text="  "..label,TextSize=12,
+  TextColor3=Color3.fromRGB(247,238,244),
+  Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
+ },scroll)
+ corner(b,7)
+ con(b.MouseButton1Click:Connect(function()
+  local ok,err=pcall(click)
+  if not ok then setStatus("Ошибка: "..tostring(err):sub(1,150),8) end
+ end))
+ return b
+end
+local function section(txt)
+ local v=obj("TextLabel",{
+  BackgroundTransparency=1,Size=UDim2.new(1,-4,0,25),Text="  "..txt,
+  TextColor3=Color3.fromRGB(244,81,108),TextSize=11,
+  Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Left
+ },scroll)
+ return v
+end
+local function toggle(label,key)
+ local b
+ local function draw()
+  b.Text=(cfg[key] and "  ●  " or "  ○  ")..label
+  b.TextColor3=cfg[key] and Color3.fromRGB(255,145,164) or Color3.fromRGB(247,238,244)
+ end
+ b=row("",function() cfg[key]=not cfg[key];draw() end)
+ draw()
+ return b
+end
+section("ПОДСВЕТКА")
+toggle("Монстры и NPC: ESP по всей карте","monster")
+toggle("Лут и предметы","loot")
+toggle("Лифт / выход","elevator")
+toggle("Настоящие игроки","players")
+toggle("Предупреждение о близком NPC","nearby")
+toggle("Небольшие подписи без фона (макс. 4)","labels")
+section("УДОБСТВО")
+toggle("Подбирать доступный лут (тест)","collect")
+toggle("Fullbright","fullbright")
+local speedToggle=toggle("Скорость ходьбы","speed")
+local speedButton
+speedButton=row("Скорость: 24",function()
+ local values={20,24,28,32}
+ local index=1
+ for i,v in ipairs(values) do if v==cfg.speedValue then index=i break end end
+ cfg.speedValue=values[index%#values+1]
+ speedButton.Text="  Скорость: "..cfg.speedValue
+end)
+local rangeButton
+rangeButton=row("Радиус лута / лифта: 100 studs",function()
+ local values={70,100,150}
+ local index=1
+ for i,v in ipairs(values) do if v==cfg.range then index=i break end end
+ cfg.range=values[index%#values+1]
+ rangeButton.Text="  Радиус лута / лифта: "..cfg.range.." studs"
+end)
+section("ДИАГНОСТИКА")
+local manualReport=""
+local diagnostics=row("Проверить игровые объекты",function()
+ local me=getRoot()
+ if not me then setStatus("Персонаж пока не загружен",5) return end
+ local models,ps,keys={},0,{}
+ local seen={}
+ for _,it in ipairs(workspace:GetDescendants()) do
+  if it:IsA("Model") and it:FindFirstChildOfClass("Humanoid") and
+    not Players:GetPlayerFromCharacter(it) then
+   if #models<5 then models[#models+1]=it.Name end
+  elseif it:IsA("ProximityPrompt") then
+   ps=ps+1
+   local nm=(it.ActionText~="" and it.ActionText or it.Name)
+   if not seen[nm] and #keys<5 then seen[nm]=true keys[#keys+1]=nm end
+  end
+ end
+ manualReport="NPC: "..(#models>0 and table.concat(models,", ") or "нет")..
+  "\nPrompts: "..ps.." ("..(#keys>0 and table.concat(keys,", ") or "нет")..")"
+ setStatus(manualReport:sub(1,290),12)
+end)
+local placeButton=row("Проверить PlaceId",function()
+ setStatus("PlaceId: "..tostring(game.PlaceId)..
+ "\nИзвестный стартовый PlaceId: 123104944483519\nВозможно, раунд проходит в другом Place.",10)
+end)
+
+-- Touch-friendly drag from header only.
+local dragging=false
+local dragStart,startPosition=nil,nil
+con(header.InputBegan:Connect(function(input)
+ if input.UserInputType==Enum.UserInputType.Touch or
+   input.UserInputType==Enum.UserInputType.MouseButton1 then
+  dragging=true dragStart=input.Position startPosition=panel.Position
+ end
+end))
+con(UIS.InputChanged:Connect(function(input)
+ if not dragging then return end
+ if input.UserInputType~=Enum.UserInputType.Touch and
+    input.UserInputType~=Enum.UserInputType.MouseMovement then return end
+ local delta=input.Position-dragStart
+ panel.Position=UDim2.new(startPosition.X.Scale,startPosition.X.Offset+delta.X,
+  startPosition.Y.Scale,startPosition.Y.Offset+delta.Y)
+end))
+con(UIS.InputEnded:Connect(function(input)
+ if input.UserInputType==Enum.UserInputType.Touch or
+  input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+end))
+
+local function addPrompt(v)
+ if v:IsA("ProximityPrompt") then prompts[v]=true end
+end
+for _,v in ipairs(workspace:GetDescendants()) do addPrompt(v) end
+con(workspace.DescendantAdded:Connect(addPrompt))
+con(workspace.DescendantRemoving:Connect(function(v)
+ prompts[v]=nil
+ promptTimes[v]=nil
+end))
+local function clearVisuals()
+ for _,v in ipairs(visuals) do pcall(function()v:Destroy()end) end
+ table.clear(visuals)
+ highlightsShown=0
+ table.clear(highlightsByKind)
+ labelsShown=0
+ table.clear(visualPositions)
+end
+local function mark(target,part,label,color,kind)
+ -- No black label rectangles. High-visibility fill on loot only.
+ if not part or not part.Parent then return false end
+ kind=kind or "npc"
+ if (highlightsByKind[kind] or 0)>=(highlightLimits[kind] or 4) then return false end
+ local pos=part.Position
+ for _,prior in ipairs(visualPositions) do
+  if prior.kind==kind and (prior.pos-pos).Magnitude<3.5 then return false end
+ end
+ local isLoot=kind=="loot"
+ local h=obj("Highlight",{
+  Adornee=target,FillColor=color,OutlineColor=color,
+  FillTransparency=isLoot and .30 or .83,
+  OutlineTransparency=isLoot and 0 or .12,
+  DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+ },workspace)
+ visuals[#visuals+1]=h
+ highlightsShown=highlightsShown+1
+ highlightsByKind[kind]=(highlightsByKind[kind] or 0)+1
+ visualPositions[#visualPositions+1]={pos=pos,kind=kind}
+ if cfg.labels and labelsShown<4 then
+  local root=getRoot()
+  local dist=root and (pos-root.Position).Magnitude or math.huge
+  if dist<=35 then
+   local b=obj("BillboardGui",{
+    Adornee=part,AlwaysOnTop=false,
+    MaxDistance=35,
+    Size=UDim2.fromOffset(105,18),
+    StudsOffset=Vector3.new(0,2.4,0)
+   },gui)
+   visuals[#visuals+1]=b
+   labelsShown=labelsShown+1
+   obj("TextLabel",{
+    BackgroundTransparency=1,BorderSizePixel=0,
+    Size=UDim2.fromScale(1,1),
+    Font=Enum.Font.GothamBold,TextSize=10,
+    TextStrokeColor3=Color3.fromRGB(30,18,30),
+    TextStrokeTransparency=.30,
+    TextTruncate=Enum.TextTruncate.AtEnd,
+    Text=label,TextColor3=color
+   },b)
+  end
+ end
+ return true
+end
+local function identityMatch(model)
+ local name=model.Name:lower()
+ for _,p in ipairs(Players:GetPlayers()) do
+  if model~=p.Character then
+   if name==p.Name:lower() or name==p.DisplayName:lower() then return true end
+  end
+ end
+ return false
+end
+local npcCandidates={}
+local function scan()
+ clearVisuals()
+ counts.npcs=0 counts.copies=0 counts.monsters=0 counts.loot=0 counts.elevator=0 counts.players=0
+ table.clear(npcCandidates)
+ local root=getRoot()
+ if not root then return end
+ local me=root.Position
+ local maxRange=cfg.range
+ local already={}
+ local models=workspace:GetDescendants()
+ -- Prioritize loot so highlights are not exhausted by NPCs.
+ local seenTarget={}
+ for _,thing in ipairs(models) do
+  if (cfg.loot or cfg.elevator) and
+    (thing:IsA("Model") or thing:IsA("BasePart")) and not seenTarget[thing] then
+   local nm=thing.Name
+   local kind=hasAny(nm,words.elevator) and "elevator" or
+     (hasAny(nm,words.loot) and "loot" or nil)
+   if kind and cfg[kind] and counts[kind]<(kind=="loot" and 12 or 3) then
+    -- Avoid tagging every part of a recognized model.
+    if not (thing:IsA("BasePart") and thing.Parent and
+      thing.Parent:IsA("Model") and hasAny(thing.Parent.Name,words.loot)) then
+     local part=partOf(thing)
+     if part and (part.Position-me).Magnitude<=maxRange then
+      mark(thing,part,(kind=="loot" and "ЛУТ: " or "ЛИФТ/ВЫХОД: ")..nm,colors[kind],kind)
+      counts[kind]=counts[kind]+1
+      seenTarget[thing]=true
+     end
+    end
+   end
+  end
+ end
+ -- Prompts are useful if the game's loot objects have anonymous model names.
+ if cfg.loot then
+  for p in pairs(prompts) do
+   if counts.loot>=12 or (highlightsByKind.loot or 0)>=highlightLimits.loot then break end
+   if p.Parent and p.Enabled and isLootPrompt(p) then
+    local part=partOf(p.Parent)
+    if part and (part.Position-me).Magnitude<=maxRange and not seenTarget[part] then
+     mark(part,part,"ПОДБОР: "..(p.ObjectText~="" and p.ObjectText or p.ActionText),colors.loot,"loot")
+     seenTarget[part]=true
+     counts.loot=counts.loot+1
+    end
+   end
+  end
+ end
+ -- Player characters are confirmed by the Players service, not by their model names.
+ if cfg.players then
+  for _,p in ipairs(Players:GetPlayers()) do
+   if p~=player and p.Character then
+    local c=p.Character
+    local part=partOf(c)
+    if part and (part.Position-me).Magnitude<=maxRange then
+     counts.players=counts.players+1
+     mark(c,part,"ИГРОК: "..p.DisplayName,colors.player,"player")
+     already[c]=true
+    end
+   end
+  end
+ end
+ -- Monster/NPC models are checked globally without the loot ESP distance.
+ -- StreamingEnabled can still hide distant models not replicated to client.
+ if cfg.monster then
+  local suspects={}
+  for _,thing in ipairs(models) do
+   if thing:IsA("Model") and thing~=getChar() and
+       not Players:GetPlayerFromCharacter(thing) then
+    local hum=thing:FindFirstChildOfClass("Humanoid")
+    local danger=hasAny(thing.Name,words.monster)
+    if (hum and hum.Health>0) or (danger and not hum) then
+     local part=partOf(thing)
+     if part then
+      local matching=identityMatch(thing)
+      suspects[#suspects+1]={
+       model=thing,part=part,match=matching,danger=danger,
+       rank=(matching or danger) and 0 or 1,
+       dist=(part.Position-me).Magnitude
+      }
+     end
+    end
+   end
+  end
+  -- Favor suspected monsters/doubles over ordinary NPCs.
+  table.sort(suspects,function(a,b)
+   if a.rank~=b.rank then return a.rank<b.rank end
+   return a.dist<b.dist
+  end)
+  for _,entry in ipairs(suspects) do
+   if counts.npcs>=highlightLimits.npc then break end
+   local thing=entry.model
+   local part=entry.part
+   local matching,dangerous=entry.match,entry.danger
+   local col=(matching or dangerous) and colors.suspect or colors.unknown
+   local label=matching and "ВОЗМОЖНЫЙ ДВОЙНИК: "..thing.Name or
+     dangerous and "ПОДОЗРИТЕЛЬНАЯ МОДЕЛЬ: "..thing.Name or
+     "NPC (НЕ ПРОВЕРЕН): "..thing.Name
+   if mark(thing,part,label,col,"npc") then
+    counts.npcs=counts.npcs+1
+    npcCandidates[#npcCandidates+1]={model=thing,part=part}
+    if matching then counts.copies=counts.copies+1 end
+    if dangerous then counts.monsters=counts.monsters+1 end
+   end
+  end
+ end
+
+end
+local function autoCollect()
+ if not cfg.collect or type(fireproximityprompt)~="function" then return end
+ local root=getRoot()
+ if not root then return end
+ local now=os.clock()
+ local activated=0
+ for p in pairs(prompts) do
+  if activated>=3 then break end
+  if p.Parent and p.Enabled and isLootPrompt(p) and
+    now-(promptTimes[p] or -100)>4 then
+   local part=partOf(p.Parent)
+   if part then
+    local range=math.min(p.MaxActivationDistance or 8,10)
+    if range>0 and (part.Position-root.Position).Magnitude<=range then
+     promptTimes[p]=now
+     local ok=pcall(fireproximityprompt,p)
+     if ok then counts.picked=counts.picked+1 activated=activated+1 end
+    end
+   end
+  end
+ end
+end
+local originalLighting={
+ ClockTime=Lighting.ClockTime,Brightness=Lighting.Brightness,
+ FogEnd=Lighting.FogEnd,Ambient=Lighting.Ambient,
+ OutdoorAmbient=Lighting.OutdoorAmbient,GlobalShadows=Lighting.GlobalShadows
+}
+local wasBright=false
+local originalSpeed=setmetatable({},{__mode="k"})
+local function updatePlayerEffects()
+ local hum=getHum()
+ if hum then
+  if cfg.speed then
+   if originalSpeed[hum]==nil then originalSpeed[hum]=hum.WalkSpeed end
+   if hum.WalkSpeed~=cfg.speedValue then hum.WalkSpeed=cfg.speedValue end
+  elseif originalSpeed[hum] then
+   hum.WalkSpeed=originalSpeed[hum]
+   originalSpeed[hum]=nil
+  end
+ end
+ if cfg.fullbright then
+  Lighting.ClockTime=14
+  Lighting.Brightness=3
+  Lighting.FogEnd=100000
+  Lighting.Ambient=Color3.fromRGB(205,205,205)
+  Lighting.OutdoorAmbient=Color3.fromRGB(205,205,205)
+  Lighting.GlobalShadows=false
+  wasBright=true
+ elseif wasBright then
+  for key,val in pairs(originalLighting) do
+   pcall(function()Lighting[key]=val end)
+  end
+  wasBright=false
+ end
+end
+stop=function()
+ if not active then return end
+ active=false
+ clearVisuals()
+ for hum,value in pairs(originalSpeed) do
+  if hum and hum.Parent then pcall(function()hum.WalkSpeed=value end) end
+ end
+ if wasBright then
+  for key,val in pairs(originalLighting) do
+   pcall(function()Lighting[key]=val end)
+  end
+ end
+ for _,c in ipairs(links) do pcall(function()c:Disconnect()end) end
+ if gui then pcall(function()gui:Destroy()end) end
+ if env.NOVA_SKINWALKER_STOP==stop then env.NOVA_SKINWALKER_STOP=nil end
+end
+env.NOVA_SKINWALKER_STOP=stop
+task.spawn(function()
+ local lastScan=-100
+ local lastCollect=-100
+ local lastEffects=-100
+ while active do
+  local ok,err=pcall(function()
+   local now=os.clock()
+   if now-lastScan>3 then
+    lastScan=now
+    scan()
+   end
+   if now-lastCollect>1.3 then
+    lastCollect=now
+    autoCollect()
+   end
+   if now-lastEffects>.8 then
+    lastEffects=now
+    updatePlayerEffects()
+   end
+   if now>debugUntil then
+    local nearest,nearestName=math.huge,""
+    if cfg.nearby then
+     local root=getRoot()
+     if root then
+      for _,entry in ipairs(npcCandidates) do
+       if entry.model.Parent and entry.part.Parent then
+        local d=(entry.part.Position-root.Position).Magnitude
+        if d<nearest then nearest=d nearestName=entry.model.Name end
+       end
+      end
+     end
+    end
+    local warn=nearest<=35 and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
+      "Угроза: конкретный скинволкер не подтверждён"
+    statusLine.Text=string.format("NPC: %d | возможные копии: %d\nЛут: %d | лифт: %d | сбор: %d\n%s",
+     counts.npcs,counts.copies,counts.loot,counts.elevator,counts.picked,warn)
+   end
+  end)
+  if not ok then setStatus("NOVA ошибка: "..tostring(err):sub(1,140),6) end
+  task.wait(.38)
+ end
+end)
+print("[NOVA SKINWALKER] v0.4 TEST launched; PlaceId:",game.PlaceId)
