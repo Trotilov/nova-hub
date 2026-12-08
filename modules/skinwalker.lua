@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.4 TEST (global monster ESP)
+-- NOVA SKINWALKER v0.5 TEST (compact mobile UI + safe loot pickup and ESP)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -26,7 +26,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,elevator=true,players=false,nearby=true,labels=false,
- collect=false,fullbright=false,speed=false,speedValue=24,range=100
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
 }
 local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
 local colors={
@@ -96,15 +96,15 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V04",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V05",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
  workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
-local panelH=math.max(265,math.min(444,H-22))
+local panelH=math.max(245,math.min(338,H-22))
 local panel=obj("Frame",{
  Name="Panel",BackgroundColor3=Color3.fromRGB(15,13,22),BorderSizePixel=0,
- Size=UDim2.fromOffset(310,panelH),
+ Size=UDim2.fromOffset(250,panelH),
  Position=UDim2.new(0,14,.5,-panelH/2),Active=true
 },gui)
 corner(panel,13)
@@ -112,30 +112,30 @@ obj("UIStroke",{
  Color=Color3.fromRGB(235,62,91),Thickness=1,Transparency=.2
 },panel)
 local header=obj("Frame",{
- BackgroundTransparency=1,Size=UDim2.new(1,-13,0,45),
+ BackgroundTransparency=1,Size=UDim2.new(1,-13,0,36),
  Position=UDim2.fromOffset(8,5),Active=true
 },panel)
 obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-76,0,26),Position=UDim2.fromOffset(7,0),
+ BackgroundTransparency=1,Size=UDim2.new(1,-62,0,21),Position=UDim2.fromOffset(5,0),
  Font=Enum.Font.GothamBold,Text="NOVA / SKINWALKER",TextColor3=Color3.fromRGB(253,242,245),
- TextSize=15,TextXAlignment=Enum.TextXAlignment.Left
+ TextSize=13,TextXAlignment=Enum.TextXAlignment.Left
 },header)
 obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-78,0,16),Position=UDim2.fromOffset(7,25),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.4 TEST",TextSize=10,
+ BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.5 TEST",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
- Visible=false,Size=UDim2.fromOffset(102,34),Position=UDim2.new(0,10,.5,-18),
+ Visible=false,Size=UDim2.fromOffset(64,29),Position=UDim2.new(0,10,.5,-16),
  BackgroundColor3=Color3.fromRGB(213,52,79),BorderSizePixel=0,
- Text="NOVA",TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=14
+ Text="NOVA",TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=12
 },gui)
 corner(openButton,8)
 local stopped=false
 local stop
 local function headButton(text,offset,fn)
  local b=obj("TextButton",{
-  Position=UDim2.new(1,offset,0,4),Size=UDim2.fromOffset(27,28),
+  Position=UDim2.new(1,offset,0,4),Size=UDim2.fromOffset(24,24),
   Text=text,TextSize=17,Font=Enum.Font.GothamBold,
   BackgroundColor3=Color3.fromRGB(42,34,46),
   TextColor3=Color3.new(1,1,1),BorderSizePixel=0
@@ -143,32 +143,74 @@ local function headButton(text,offset,fn)
  corner(b,7)
  con(b.MouseButton1Click:Connect(fn))
 end
-headButton("—",-62,function() panel.Visible=false openButton.Visible=true end)
-headButton("×",-32,function() if stop then stop() end end)
+headButton("—",-55,function() panel.Visible=false openButton.Visible=true end)
+headButton("×",-28,function() if stop then stop() end end)
+
+-- Drag the collapsed button directly with a finger; tap without dragging to reopen.
+local collapsedInput=nil
+local collapsedStart=nil
+local collapsedOrigin=nil
+local collapsedMoved=false
+con(openButton.InputBegan:Connect(function(input)
+ if input.UserInputType==Enum.UserInputType.Touch or
+    input.UserInputType==Enum.UserInputType.MouseButton1 then
+  collapsedInput=input
+  collapsedStart=Vector2.new(input.Position.X,input.Position.Y)
+  collapsedOrigin=Vector2.new(openButton.AbsolutePosition.X,openButton.AbsolutePosition.Y)
+  collapsedMoved=false
+ end
+end))
+con(UIS.InputChanged:Connect(function(input)
+ if not collapsedInput or not collapsedStart then return end
+ if collapsedInput.UserInputType==Enum.UserInputType.Touch then
+  if input~=collapsedInput then return end
+ elseif input.UserInputType~=Enum.UserInputType.MouseMovement then
+  return
+ end
+ local current=Vector2.new(input.Position.X,input.Position.Y)
+ local delta=current-collapsedStart
+ if delta.Magnitude>7 then collapsedMoved=true end
+ if collapsedMoved then
+  local camera=workspace.CurrentCamera
+  local viewport=camera and camera.ViewportSize or Vector2.new(W,H)
+  local x=math.clamp(collapsedOrigin.X+delta.X,0,math.max(0,viewport.X-openButton.AbsoluteSize.X))
+  local y=math.clamp(collapsedOrigin.Y+delta.Y,0,math.max(0,viewport.Y-openButton.AbsoluteSize.Y))
+  openButton.Position=UDim2.fromOffset(x,y)
+ end
+end))
+con(UIS.InputEnded:Connect(function(input)
+ if input==collapsedInput or (collapsedInput and
+    collapsedInput.UserInputType==Enum.UserInputType.MouseButton1 and
+    input.UserInputType==Enum.UserInputType.MouseButton1) then
+  collapsedInput=nil
+ end
+end))
 con(openButton.MouseButton1Click:Connect(function()
- panel.Visible=true openButton.Visible=false
+ if collapsedMoved then return end
+ panel.Visible=true
+ openButton.Visible=false
 end))
 local sub=obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-26,0,29),Position=UDim2.fromOffset(14,50),
- Text="Монстры и NPC: без лимита дальности.\nЛут и лифт: ограниченный радиус ESP.",
- TextColor3=Color3.fromRGB(194,177,192),TextSize=10,Font=Enum.Font.Gotham,
+ BackgroundTransparency=1,Size=UDim2.new(1,-20,0,15),Position=UDim2.fromOffset(10,41),
+ Text="NPC — вся карта · Лут — рядом",
+ TextColor3=Color3.fromRGB(194,177,192),TextSize=9,Font=Enum.Font.Gotham,
  TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top
 },panel)
 local scroll=obj("ScrollingFrame",{
  BackgroundTransparency=1,BorderSizePixel=0,
- Size=UDim2.new(1,-16,1,-181),Position=UDim2.fromOffset(9,83),
+ Size=UDim2.new(1,-16,1,-133),Position=UDim2.fromOffset(9,60),
  ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(229,68,95),
  CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y
 },panel)
-obj("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)},scroll)
+obj("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,3)},scroll)
 obj("UIPadding",{
  PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,6),
  PaddingRight=UDim.new(0,7),PaddingLeft=UDim.new(0,3)
 },scroll)
 statusLine=obj("TextLabel",{
  BackgroundColor3=Color3.fromRGB(35,29,39),BorderSizePixel=0,
- Size=UDim2.new(1,-18,0,83),Position=UDim2.new(0,9,1,-90),
- Text="Запуск...",TextSize=11,TextColor3=Color3.fromRGB(230,216,231),
+ Size=UDim2.new(1,-18,0,62),Position=UDim2.new(0,9,1,-68),
+ Text="Запуск...",TextSize=10,TextColor3=Color3.fromRGB(230,216,231),
  Font=Enum.Font.Code,TextWrapped=true,
  TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center
 },panel)
@@ -177,7 +219,7 @@ obj("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},statusLin
 local function row(label,click)
  local b=obj("TextButton",{
   BackgroundColor3=Color3.fromRGB(37,32,44),BorderSizePixel=0,
-  Size=UDim2.new(1,-2,0,34),Text="  "..label,TextSize=12,
+  Size=UDim2.new(1,-2,0,29),Text="  "..label,TextSize=11,
   TextColor3=Color3.fromRGB(247,238,244),
   Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
  },scroll)
@@ -190,7 +232,7 @@ local function row(label,click)
 end
 local function section(txt)
  local v=obj("TextLabel",{
-  BackgroundTransparency=1,Size=UDim2.new(1,-4,0,25),Text="  "..txt,
+  BackgroundTransparency=1,Size=UDim2.new(1,-4,0,20),Text="  "..txt,
   TextColor3=Color3.fromRGB(244,81,108),TextSize=11,
   Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Left
  },scroll)
@@ -214,7 +256,8 @@ toggle("Настоящие игроки","players")
 toggle("Предупреждение о близком NPC","nearby")
 toggle("Небольшие подписи без фона (макс. 4)","labels")
 section("УДОБСТВО")
-toggle("Подбирать доступный лут (тест)","collect")
+toggle("Автоподбор лута","collect")
+toggle("Не собирать в зоне лифта","protectElevator")
 toggle("Fullbright","fullbright")
 local speedToggle=toggle("Скорость ходьбы","speed")
 local speedButton
@@ -573,4 +616,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.4 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.5 TEST launched; PlaceId:",game.PlaceId)
