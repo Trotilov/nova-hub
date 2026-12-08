@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.3 TEST (no black ESP tags + bright priority loot)
+-- NOVA SKINWALKER v0.4 TEST (global monster ESP)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -16,6 +16,8 @@ local active=true
 local links={}
 local visuals={}
 local highlightsShown=0
+local highlightsByKind={}
+local highlightLimits={npc=24,loot=12,elevator=4,player=12}
 local labelsShown=0
 local visualPositions={}
 local prompts={}
@@ -94,7 +96,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V03",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V04",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -120,7 +122,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-78,0,16),Position=UDim2.fromOffset(7,25),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.3 TEST",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.4 TEST",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -148,7 +150,7 @@ con(openButton.MouseButton1Click:Connect(function()
 end))
 local sub=obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-26,0,29),Position=UDim2.fromOffset(14,50),
- Text="Лут подсвечен золотым, без чёрных табличек.\nNPC не подтверждает скинволкера.",
+ Text="Монстры и NPC: без лимита дальности.\nЛут и лифт: ограниченный радиус ESP.",
  TextColor3=Color3.fromRGB(194,177,192),TextSize=10,Font=Enum.Font.Gotham,
  TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top
 },panel)
@@ -205,7 +207,7 @@ local function toggle(label,key)
  return b
 end
 section("ПОДСВЕТКА")
-toggle("NPC / подозрительные модели","monster")
+toggle("Монстры и NPC: ESP по всей карте","monster")
 toggle("Лут и предметы","loot")
 toggle("Лифт / выход","elevator")
 toggle("Настоящие игроки","players")
@@ -224,12 +226,12 @@ speedButton=row("Скорость: 24",function()
  speedButton.Text="  Скорость: "..cfg.speedValue
 end)
 local rangeButton
-rangeButton=row("Радиус: 100 studs",function()
+rangeButton=row("Радиус лута / лифта: 100 studs",function()
  local values={70,100,150}
  local index=1
  for i,v in ipairs(values) do if v==cfg.range then index=i break end end
  cfg.range=values[index%#values+1]
- rangeButton.Text="  Радиус: "..cfg.range.." studs"
+ rangeButton.Text="  Радиус лута / лифта: "..cfg.range.." studs"
 end)
 section("ДИАГНОСТИКА")
 local manualReport=""
@@ -292,15 +294,18 @@ local function clearVisuals()
  for _,v in ipairs(visuals) do pcall(function()v:Destroy()end) end
  table.clear(visuals)
  highlightsShown=0
+ table.clear(highlightsByKind)
  labelsShown=0
  table.clear(visualPositions)
 end
 local function mark(target,part,label,color,kind)
  -- No black label rectangles. High-visibility fill on loot only.
- if highlightsShown>=16 or not part or not part.Parent then return false end
+ if not part or not part.Parent then return false end
+ kind=kind or "npc"
+ if (highlightsByKind[kind] or 0)>=(highlightLimits[kind] or 4) then return false end
  local pos=part.Position
  for _,prior in ipairs(visualPositions) do
-  if (prior-pos).Magnitude<3.5 then return false end
+  if prior.kind==kind and (prior.pos-pos).Magnitude<3.5 then return false end
  end
  local isLoot=kind=="loot"
  local h=obj("Highlight",{
@@ -311,7 +316,8 @@ local function mark(target,part,label,color,kind)
  },workspace)
  visuals[#visuals+1]=h
  highlightsShown=highlightsShown+1
- visualPositions[#visualPositions+1]=pos
+ highlightsByKind[kind]=(highlightsByKind[kind] or 0)+1
+ visualPositions[#visualPositions+1]={pos=pos,kind=kind}
  if cfg.labels and labelsShown<4 then
   local root=getRoot()
   local dist=root and (pos-root.Position).Magnitude or math.huge
@@ -382,7 +388,7 @@ local function scan()
  -- Prompts are useful if the game's loot objects have anonymous model names.
  if cfg.loot then
   for p in pairs(prompts) do
-   if counts.loot>=12 or highlightsShown>=16 then break end
+   if counts.loot>=12 or (highlightsByKind.loot or 0)>=highlightLimits.loot then break end
    if p.Parent and p.Enabled and isLootPrompt(p) then
     local part=partOf(p.Parent)
     if part and (part.Position-me).Magnitude<=maxRange and not seenTarget[part] then
@@ -407,26 +413,47 @@ local function scan()
    end
   end
  end
- for _,thing in ipairs(models) do
-  if cfg.monster and counts.npcs<8 and thing:IsA("Model") and
-   thing~=getChar() and not already[thing] then
-   local hum=thing:FindFirstChildOfClass("Humanoid")
-   if hum and hum.Health>0 and not Players:GetPlayerFromCharacter(thing) then
-    local part=partOf(thing)
-    if part and (part.Position-me).Magnitude<=maxRange then
-     local matching=identityMatch(thing)
-     local dangerous=hasAny(thing.Name,words.monster)
-     local col=(matching or dangerous) and colors.suspect or colors.unknown
-     local label=matching and "ВОЗМОЖНЫЙ ДВОЙНИК: "..thing.Name or
-       dangerous and "ПОДОЗРИТЕЛЬНАЯ МОДЕЛЬ: "..thing.Name or
-       "NPC (НЕ ПРОВЕРЕН): "..thing.Name
-     mark(thing,part,label,col,"npc")
-     counts.npcs=counts.npcs+1
-     npcCandidates[#npcCandidates+1]={model=thing,part=part}
-     if matching then counts.copies=counts.copies+1 end
-     if dangerous then counts.monsters=counts.monsters+1 end
-     already[thing]=true
+ -- Monster/NPC models are checked globally without the loot ESP distance.
+ -- StreamingEnabled can still hide distant models not replicated to client.
+ if cfg.monster then
+  local suspects={}
+  for _,thing in ipairs(models) do
+   if thing:IsA("Model") and thing~=getChar() and
+       not Players:GetPlayerFromCharacter(thing) then
+    local hum=thing:FindFirstChildOfClass("Humanoid")
+    local danger=hasAny(thing.Name,words.monster)
+    if (hum and hum.Health>0) or (danger and not hum) then
+     local part=partOf(thing)
+     if part then
+      local matching=identityMatch(thing)
+      suspects[#suspects+1]={
+       model=thing,part=part,match=matching,danger=danger,
+       rank=(matching or danger) and 0 or 1,
+       dist=(part.Position-me).Magnitude
+      }
+     end
     end
+   end
+  end
+  -- Favor suspected monsters/doubles over ordinary NPCs.
+  table.sort(suspects,function(a,b)
+   if a.rank~=b.rank then return a.rank<b.rank end
+   return a.dist<b.dist
+  end)
+  for _,entry in ipairs(suspects) do
+   if counts.npcs>=highlightLimits.npc then break end
+   local thing=entry.model
+   local part=entry.part
+   local matching,dangerous=entry.match,entry.danger
+   local col=(matching or dangerous) and colors.suspect or colors.unknown
+   local label=matching and "ВОЗМОЖНЫЙ ДВОЙНИК: "..thing.Name or
+     dangerous and "ПОДОЗРИТЕЛЬНАЯ МОДЕЛЬ: "..thing.Name or
+     "NPC (НЕ ПРОВЕРЕН): "..thing.Name
+   if mark(thing,part,label,col,"npc") then
+    counts.npcs=counts.npcs+1
+    npcCandidates[#npcCandidates+1]={model=thing,part=part}
+    if matching then counts.copies=counts.copies+1 end
+    if dangerous then counts.monsters=counts.monsters+1 end
    end
   end
  end
@@ -511,7 +538,7 @@ task.spawn(function()
  while active do
   local ok,err=pcall(function()
    local now=os.clock()
-   if now-lastScan>4.5 then
+   if now-lastScan>3 then
     lastScan=now
     scan()
    end
@@ -546,4 +573,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.3 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.4 TEST launched; PlaceId:",game.PlaceId)
