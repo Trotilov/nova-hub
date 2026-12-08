@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.5 TEST (compact mobile UI + safe loot pickup and ESP)
+-- NOVA SKINWALKER v0.6 TEST (tabletop loot + actual value highlight)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -17,18 +17,22 @@ local links={}
 local visuals={}
 local highlightsShown=0
 local highlightsByKind={}
-local highlightLimits={npc=24,loot=12,elevator=4,player=12}
+local highlightLimits={npc=24,loot=12,top=1,elevator=4,player=12}
 local labelsShown=0
 local visualPositions={}
 local prompts={}
 local promptTimes={}
+local clickDetectors={}
+local clickTimes={}
+local lastBestLoot=nil
+local latestLootCandidates={}
 local liftZones={}
 local manualLiftCenter=nil
 local liftSkipped=0
 local statusLine
 local debugUntil=0
 local cfg={
- monster=true,loot=true,elevator=true,players=false,nearby=true,labels=false,
+ monster=true,loot=true,topLoot=true,elevator=true,players=false,nearby=true,labels=false,
  collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
 }
 local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
@@ -36,6 +40,7 @@ local colors={
  suspect=Color3.fromRGB(255,87,108),
  unknown=Color3.fromRGB(237,153,95),
  loot=Color3.fromRGB(255,225,0),
+ top=Color3.fromRGB(235,75,255),
  elevator=Color3.fromRGB(117,204,255),
  player=Color3.fromRGB(115,231,184)
 }
@@ -104,6 +109,96 @@ local function isLootPrompt(p)
   return true
  end
  return false
+end
+
+-- Only compare prices that the game actually replicates to the client.
+local priceKeys={"SellValue","SellPrice","LootValue","ItemValue","Worth","Price","CashValue","MoneyValue","Value"}
+local function validPrice(v)
+ if type(v)=="string" then
+  v=v:gsub(",",""):gsub("%s",""):gsub("%$","")
+  v=tonumber(v)
+ end
+ if type(v)=="number" and v==v and v>0 and v<1e12 then return v end
+ return nil
+end
+local function directPrice(node)
+ if not node then return nil end
+ for _,key in ipairs(priceKeys) do
+  local x=validPrice(node:GetAttribute(key))
+  if x then return x end
+  local child=node:FindFirstChild(key)
+  if child and child:IsA("ValueBase") then
+   local ok,value=pcall(function()return child.Value end)
+   if ok then
+    local v=validPrice(value)
+    if v then return v end
+   end
+  end
+ end
+ local folder=node:FindFirstChild("Stats") or node:FindFirstChild("Data") or node:FindFirstChild("Values")
+ if folder then
+  for _,key in ipairs(priceKeys) do
+   local child=folder:FindFirstChild(key)
+   if child and child:IsA("ValueBase") then
+    local ok,value=pcall(function()return child.Value end)
+    if ok then
+     local v=validPrice(value)
+     if v then return v end
+    end
+   end
+  end
+ end
+ return nil
+end
+local function itemPrice(item)
+ local node=item
+ for i=1,4 do
+  if not node or node==workspace then break end
+  local v=directPrice(node)
+  if v then return v end
+  node=node.Parent
+ end
+ return nil
+end
+local function isLootClick(detector)
+ if not detector or not detector.Parent then return false end
+ local node=detector.Parent
+ local parent=node.Parent
+ local name=(node.Name.." "..(parent and parent.Name or "")):lower()
+ if hasAny(name,{"decor","decoration","door","elevator","button","switch","shop",
+                  "crate","chest","table","desk","ящик","стол","двер","лифт"}) then
+  return false
+ end
+ if itemPrice(node) then return true end
+ if node:GetAttribute("IsLoot")==true or node:GetAttribute("Pickup")==true or
+    node:GetAttribute("Collectible")==true or node:GetAttribute("IsItem")==true then
+  return true
+ end
+ return hasAny(name,{"pickup","collectible","looseitem","loose_item","scrap","medkit",
+                      "money","cash","valuable","itemdrop","item_drop","treasureitem"})
+end
+local function interactionPart(interaction)
+ local p=interaction and interaction.Parent
+ if p and p:IsA("Attachment") then return p.Parent end
+ return partOf(p)
+end
+local function interactionPos(interaction)
+ local p=interaction and interaction.Parent
+ if not p then return nil end
+ if p:IsA("Attachment") then return p.WorldPosition end
+ local part=interactionPart(interaction)
+ return part and part.Position or nil
+end
+local function interactionDistance(interaction,root)
+ local pos=interactionPos(interaction)
+ if not pos or not root then return math.huge end
+ local d=(pos-root.Position).Magnitude
+ local ch=getChar()
+ local head=ch and ch:FindFirstChild("Head")
+ if head and head:IsA("BasePart") then
+  d=math.min(d,(pos-head.Position).Magnitude)
+ end
+ return d
 end
 
 local function isLiftName(name)
@@ -183,7 +278,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V05",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V06",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -209,7 +304,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.5 TEST",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.6 TEST",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -338,6 +433,7 @@ end
 section("ПОДСВЕТКА")
 toggle("Монстры и NPC: ESP по всей карте","monster")
 toggle("Лут и предметы","loot")
+toggle("Самый дорогой лут на этаже","topLoot")
 toggle("Лифт / выход","elevator")
 toggle("Настоящие игроки","players")
 toggle("Предупреждение о близком NPC","nearby")
@@ -451,10 +547,11 @@ local function mark(target,part,label,color,kind)
  for _,prior in ipairs(visualPositions) do
   if prior.kind==kind and (prior.pos-pos).Magnitude<(kind=="loot" and 1.2 or 3.5) then return false end
  end
- local isLoot=kind=="loot"
+ local isLoot=kind=="loot" or kind=="top"
  local h=obj("Highlight",{
-  Adornee=target,FillColor=color,OutlineColor=color,
-  FillTransparency=isLoot and .30 or .83,
+  Adornee=target,FillColor=color,
+  OutlineColor=kind=="top" and Color3.fromRGB(255,255,255) or color,
+  FillTransparency=kind=="top" and .08 or (isLoot and .30 or .83),
   OutlineTransparency=isLoot and 0 or .12,
   DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
  },workspace)
@@ -746,4 +843,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.5 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.6 TEST launched; PlaceId:",game.PlaceId)
