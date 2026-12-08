@@ -164,9 +164,10 @@ local function isLootClick(detector)
  if not detector or not detector.Parent then return false end
  local node=detector.Parent
  local parent=node.Parent
+ local ownName=node.Name:lower()
  local name=(node.Name.." "..(parent and parent.Name or "")):lower()
- if hasAny(name,{"decor","decoration","door","elevator","button","switch","shop",
-                  "crate","chest","table","desk","ящик","стол","двер","лифт"}) then
+ if hasAny(ownName,{"decor","decoration","door","elevator","button","switch","shop",
+                    "crate","chest","table","desk","ящик","стол","двер","лифт"}) then
   return false
  end
  if itemPrice(node) then return true end
@@ -490,9 +491,33 @@ local diagnostics=row("Проверить игровые объекты",functio
    if not seen[nm] and #keys<5 then seen[nm]=true keys[#keys+1]=nm end
   end
  end
- manualReport="NPC: "..(#models>0 and table.concat(models,", ") or "нет")..
-  "\nPrompts: "..ps.." | Лифтовых зон: "..#liftZones.. " ("..(#keys>0 and table.concat(keys,", ") or "нет")..")"
+ local clicks=0
+  local priced=0
+  for c in pairs(clickDetectors) do if c.Parent then clicks=clicks+1 end end
+  for _,c in ipairs(latestLootCandidates) do if c.price then priced=priced+1 end end
+  manualReport="NPC: "..(#models>0 and table.concat(models,", ") or "нет")..
+   "\nPrompts: "..ps.." | Click: "..clicks.." | Цены: "..priced..
+   "\nЛифтовые зоны: "..#liftZones
  setStatus(manualReport:sub(1,290),12)
+end)
+local topDebug=row("Цена и предметы (проверка)",function()
+ local best=lastBestLoot
+ local total=#latestLootCandidates
+ local withPrice=0
+ local tableClicks=0
+ for _,c in ipairs(latestLootCandidates) do if c.price then withPrice=withPrice+1 end end
+ for c in pairs(clickDetectors) do
+  if c.Parent and isLootClick(c) then tableClicks=tableClicks+1 end
+ end
+ if best then
+  setStatus("Самый дорогой: "..tostring(best.name):sub(1,38)..
+   "\nЦена: "..tostring(best.price).." | с ценой: "..withPrice.."/"..total..
+   "\nClickDetector лута: "..tableClicks,14)
+ else
+  setStatus("Цена лута не найдена в доступных данных."..
+   "\nКандидатов: "..total.." | с ценой: "..withPrice..
+   "\nClickDetector лута: "..tableClicks,14)
+ end
 end)
 local placeButton=row("Проверить PlaceId",function()
  setStatus("PlaceId: "..tostring(game.PlaceId)..
@@ -522,13 +547,19 @@ con(UIS.InputEnded:Connect(function(input)
 end))
 
 local function addPrompt(v)
- if v:IsA("ProximityPrompt") then prompts[v]=true end
+ if v:IsA("ProximityPrompt") then
+  prompts[v]=true
+ elseif v:IsA("ClickDetector") then
+  clickDetectors[v]=true
+ end
 end
 for _,v in ipairs(workspace:GetDescendants()) do addPrompt(v) end
 con(workspace.DescendantAdded:Connect(addPrompt))
 con(workspace.DescendantRemoving:Connect(function(v)
  prompts[v]=nil
  promptTimes[v]=nil
+ clickDetectors[v]=nil
+ clickTimes[v]=nil
 end))
 local function clearVisuals()
  for _,v in ipairs(visuals) do pcall(function()v:Destroy()end) end
