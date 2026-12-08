@@ -13,6 +13,7 @@ local alive=true
 local connections={}
 local tracked={}
 local promptIndex={}
+local promptCooldown={}
 local originalSpeeds={}
 local cfg={
   oreESP=false,lootESP=false,npcESP=false,
@@ -436,7 +437,6 @@ local function collectPrompt()
  end
 end
 
-local promptCooldown={}
 local mineTarget=nil
 local mineLastScan=-100
 local mineLabel="нет руды"
