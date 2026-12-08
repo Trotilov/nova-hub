@@ -318,10 +318,11 @@ local function identityMatch(model)
  end
  return false
 end
-local trackedRoot=nil
+local npcCandidates={}
 local function scan()
  clearVisuals()
  counts.npcs=0 counts.copies=0 counts.monsters=0 counts.loot=0 counts.elevator=0 counts.players=0
+ table.clear(npcCandidates)
  local root=getRoot()
  if not root then return end
  local me=root.Position
@@ -351,13 +352,13 @@ local function scan()
     if part and (part.Position-me).Magnitude<=maxRange then
      local matching=identityMatch(thing)
      local dangerous=hasAny(thing.Name,words.monster)
-     local col=matching or dangerous and colors.suspect or colors.unknown
-     if type(col)=="boolean" then col=colors.suspect end
+     local col=(matching or dangerous) and colors.suspect or colors.unknown
      local label=matching and "ВОЗМОЖНЫЙ ДВОЙНИК: "..thing.Name or
        dangerous and "ПОДОЗРИТЕЛЬНАЯ МОДЕЛЬ: "..thing.Name or
        "NPC (НЕ ПРОВЕРЕН): "..thing.Name
      mark(thing,part,label,col)
      counts.npcs=counts.npcs+1
+     npcCandidates[#npcCandidates+1]={model=thing,part=part}
      if matching then counts.copies=counts.copies+1 end
      if dangerous then counts.monsters=counts.monsters+1 end
      already[thing]=true
@@ -497,15 +498,10 @@ task.spawn(function()
     if cfg.nearby then
      local root=getRoot()
      if root then
-      for _,thing in ipairs(workspace:GetChildren()) do
-       -- Fast top-level path (other NPCs are counted in scan).
-       if thing:IsA("Model") and thing:FindFirstChildOfClass("Humanoid") and
-         not Players:GetPlayerFromCharacter(thing) and thing~=getChar() then
-        local p=partOf(thing)
-        if p then
-         local d=(p.Position-root.Position).Magnitude
-         if d<nearest then nearest=d nearestName=thing.Name end
-        end
+      for _,entry in ipairs(npcCandidates) do
+       if entry.model.Parent and entry.part.Parent then
+        local d=(entry.part.Position-root.Position).Magnitude
+        if d<nearest then nearest=d nearestName=entry.model.Name end
        end
       end
      end
