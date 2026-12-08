@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.7 TEST (original neon skin, top mascots; UI only)
+-- NOVA SKINWALKER v0.10.8 TEST (integrated inventory-aware loot advice)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.7 TEST"
+local NOVA_VERSION="v0.10.8 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0107_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0108_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.7",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.8",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -774,7 +774,7 @@ obj("UIPadding",{
  PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)
 },statusLine)
 local lootHud=obj("TextButton",{
- Name="LootScannerRadar",Size=UDim2.fromOffset(192,75),
+ Name="LootScannerRadar",Size=UDim2.fromOffset(192,99),
  Position=UDim2.new(1,-201,0,77),
  BackgroundColor3=Color3.fromRGB(25,23,29),
  BackgroundTransparency=.16,BorderSizePixel=0,
@@ -786,7 +786,7 @@ obj("UIStroke",{
 },lootHud)
 local lootHudTitle=obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-12,0,18),
- Position=UDim2.fromOffset(7,4),Text="СКАНЕР 2.0  •  ЦЕНА",
+ Position=UDim2.fromOffset(7,4),Text="СКАНЕР 3.0  •  ЦЕНА",
  TextColor3=Color3.fromRGB(255,155,192),
  Font=Enum.Font.GothamBold,TextSize=10,
  TextXAlignment=Enum.TextXAlignment.Left
@@ -805,10 +805,88 @@ local lootHudInfo=obj("TextLabel",{
  Font=Enum.Font.Gotham,TextSize=10,
  TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 },lootHud)
+-- Read-only advice. Never equip, drop, or pick up an item here.
+local smartInventory={used=nil,capacity=nil,hudAt=-100,report="нет данных"}
+smartInventory.advice=obj("TextLabel",{
+ BackgroundTransparency=1,Size=UDim2.new(1,-12,0,29),
+ Position=UDim2.fromOffset(7,66),Text="Рюкзак: ожидаю данные",
+ TextColor3=Color3.fromRGB(180,161,182),Font=Enum.Font.GothamMedium,
+ TextSize=10,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,
+ TextYAlignment=Enum.TextYAlignment.Top,TextTruncate=Enum.TextTruncate.AtEnd
+},lootHud)
+function smartInventory.read()
+ local items,seen={},{}
+ local cheapest,total,priced=nil,0,0
+ local backpack=player:FindFirstChildOfClass("Backpack")
+ local char=getChar()
+ local function inspect(container)
+  if not container then return end
+  for _,item in ipairs(container:GetChildren()) do
+   if item:IsA("Tool") and not seen[item] then
+    seen[item]=true
+    local amount=directPrice(item)
+    local handle=item:FindFirstChild("Handle")
+    if not amount and handle then amount=directPrice(handle) end
+    items[#items+1]={name=item.Name,price=amount}
+    if amount then
+     priced=priced+1 total=total+amount
+     if not cheapest or amount<cheapest.price then cheapest={name=item.Name,price=amount} end
+    end
+   end
+  end
+ end
+ inspect(backpack)
+ inspect(char)
+ local used,cap=smartInventory.used,smartInventory.capacity
+ local hudFresh=os.clock()-smartInventory.hudAt<=3.5
+ -- Require agreement with a fresh, explicit in-game occupied-slot count.
+ local complete=backpack~=nil and char~=nil and hudFresh and used~=nil and cap~=nil
+  and used==#items and priced==#items
+ smartInventory.report="HUD: "..tostring(used or "?").."/"..tostring(cap or "?")
+  .." | tools: "..#items.." | priced: "..priced.." | matched: "..tostring(complete)
+ local names={}
+ for _,item in ipairs(items) do
+  if #names>=12 then break end
+  names[#names+1]=item.name:sub(1,45).."="..shortMoney(item.price)
+ end
+ if #names>0 then smartInventory.report=smartInventory.report.." | "..table.concat(names,", ") end
+ return {used=hudFresh and used or nil,capacity=hudFresh and cap or nil,
+  cheapest=cheapest,total=total,complete=complete}
+end
+function smartInventory.update(target)
+ local info=smartInventory.read()
+ local label=smartInventory.advice
+ label.TextColor3=Color3.fromRGB(208,191,211)
+ if not info.used or not info.capacity then
+  label.Text="Рюкзак: данные недоступны"
+  return
+ end
+ local bag="Рюкзак: "..info.used.."/"..info.capacity
+ if info.used<info.capacity then
+  label.Text=bag.." • есть место"
+  return
+ end
+ if not info.complete or not info.cheapest then
+  label.Text=bag.." • цены вещей не подтверждены"
+  return
+ end
+ if not target or not target.verified or not target.price or not target.part
+    or not target.part.Parent or not isWorldLoot(target.part) then
+  label.Text=bag.." • нет проверенной замены"
+  return
+ end
+ local gain=target.price-info.cheapest.price
+ if gain<=0 then
+  label.Text=bag.." • менять невыгодно"
+  return
+ end
+ label.TextColor3=Color3.fromRGB(137,237,182)
+ label.Text="Замени "..info.cheapest.name.." ($"..shortMoney(info.cheapest.price)..") • +$"..shortMoney(gain)
+end
 con(lootHud.MouseButton1Click:Connect(function()
  cfg.guideMode=cfg.guideMode=="price" and "near" or "price"
  lootHudTitle.Text=cfg.guideMode=="price" and
-  "СКАНЕР 2.0  •  ЦЕНА" or "СКАНЕР 2.0  •  РЯДОМ"
+  "СКАНЕР 3.0  •  ЦЕНА" or "СКАНЕР 3.0  •  РЯДОМ"
  -- Recompute the target on the next scan; don't guess where loot is.
  lootRadarTarget=nil
  setStatus("Сканер: "..(cfg.guideMode=="price" and
@@ -837,22 +915,24 @@ local function updateLootHud()
  lootHud.Visible=cfg.lootGuide
  if not cfg.lootGuide then return end
  lootHudTitle.Text=cfg.guideMode=="near" and
-  "СКАНЕР 2.0  •  РЯДОМ" or "СКАНЕР 2.0  •  ЦЕНА"
+  "СКАНЕР 3.0  •  РЯДОМ" or "СКАНЕР 3.0  •  ЦЕНА"
  local target=lootRadarTarget
  if not target or not target.part or not target.part.Parent or
      not target.part:IsDescendantOf(workspace) then
+  smartInventory.update(nil)
   lootHudMain.Text="Лут на этаже не найден"
   lootHudInfo.Text=lootRadarPriced>0 and
    ("С ценой: "..lootRadarPriced.." / "..lootRadarFloor) or
    "Цены недоступны • ищу предметы"
   return
  end
+ smartInventory.update(target)
  local arrow,distance=radarDirection(target.part.Position)
  local name=tostring(target.name or "Предмет")
  if #name>17 then name=name:sub(1,16).."…" end
  lootHudMain.Text=arrow.." "..name.."  "..math.floor(distance+.5).."st"
  if target.price then
-  lootHudInfo.Text="Цена: "..shortMoney(target.price)..
+  lootHudInfo.Text="Цена: $"..shortMoney(target.price)..
    "  |  на этаже: "..lootRadarFloor
  elseif target.verified then
   lootHudInfo.Text="Цена неизвестна • предмет найден"
@@ -1181,6 +1261,12 @@ local function readGameHud()
    end
   end
  end
+ smartInventory.used=nil smartInventory.capacity=nil
+ if data.bag then
+  local used,capacity=data.bag:match("^(%d+)/(%d+)$")
+  smartInventory.used=tonumber(used) smartInventory.capacity=tonumber(capacity)
+ end
+ smartInventory.hudAt=os.clock()
  hudHints=hints
  floorLabel.Text="ЭТАЖ: "..tostring(data.floor or "—")
  bagLabel.Text="РЮКЗАК: "..(data.bag or "—")
@@ -1277,6 +1363,7 @@ local function exactDoorOpen(p)
 end
 row("Диагностика",function()
  readGameHud()
+ smartInventory.read()
  local models,ps,keys={},0,{}
  local seen={}
  for _,it in ipairs(workspace:GetDescendants()) do
@@ -1335,6 +1422,7 @@ row("Диагностика",function()
   "\n"..table.concat(named,"\n")..
   "\nDoor prompts: "..doorCount.." | attempts: "..doorAttempts..
   "\n"..table.concat(doorRows,"\n")..
+  "\nSmart Inventory: "..smartInventory.report..
   "\nMascots: "..mascotUI.status..
   "\nHUD candidates (visible):\n"..table.concat(hudHints,"\n")
  local copied=false
@@ -1545,7 +1633,7 @@ do
  local h=threatHud
  h.frame=obj("Frame",{
   Name="NOVA_ThreatWarning",Visible=false,Active=false,ZIndex=4,
-  AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-9,0,158),
+  AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-9,0,182),
   Size=UDim2.fromOffset(192,61),BackgroundColor3=Color3.fromRGB(34,20,29),
   BackgroundTransparency=.10,BorderSizePixel=0
  },gui)
@@ -1584,7 +1672,7 @@ do
   h.name=visible and best.model.Name or ""
   h.target=visible and best.model or nil
   h.frame.Visible=visible
-  h.frame.Position=UDim2.new(1,-9,0,cfg.lootGuide and 158 or 77)
+  h.frame.Position=UDim2.new(1,-9,0,cfg.lootGuide and 182 or 77)
   if not visible then return end
   local arrow=radarDirection(best.part.Position)
   local directions={["↑"]="ВПЕРЕДИ",["↗"]="СПЕРЕДИ СПРАВА",["→"]="СПРАВА",
@@ -2015,4 +2103,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.7 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.8 TEST launched; PlaceId:",game.PlaceId)
