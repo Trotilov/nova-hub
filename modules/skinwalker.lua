@@ -15,6 +15,7 @@ end
 local active=true
 local links={}
 local visuals={}
+local highlightsShown=0
 local prompts={}
 local promptTimes={}
 local statusLine
@@ -287,15 +288,19 @@ end))
 local function clearVisuals()
  for _,v in ipairs(visuals) do pcall(function()v:Destroy()end) end
  table.clear(visuals)
+ highlightsShown=0
 end
 local function mark(target,part,label,color)
  if #visuals>=200 then return end
- local h=obj("Highlight",{
-  Adornee=target,FillColor=color,OutlineColor=color,
-  FillTransparency=.85,OutlineTransparency=.1,
-  DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
- },gui)
- visuals[#visuals+1]=h
+ if highlightsShown<25 then
+  local h=obj("Highlight",{
+   Adornee=target,FillColor=color,OutlineColor=color,
+   FillTransparency=.85,OutlineTransparency=.1,
+   DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+  },workspace)
+  visuals[#visuals+1]=h
+  highlightsShown=highlightsShown+1
+ end
  local b=obj("BillboardGui",{
   Adornee=part,AlwaysOnTop=true,Size=UDim2.fromOffset(162,24),
   StudsOffset=Vector3.new(0,3,0)
