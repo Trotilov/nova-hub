@@ -146,6 +146,7 @@ local negativeItemNames={"elevator","lift","door","button","switch","lever","sho
  "desk","table","shelf","counter","window","cabinet","bed","bedframe",
  "лифт","двер","кнопк","рычаг","магазин","стол","полк","стен","потол"}
 local function isStaticFurniture(name)
+ if hasAny(name,{"collectable","collectible"}) then return false end
  return hasAny(name,negativeItemNames)
 end
 local function lootFlag(node)
@@ -284,6 +285,77 @@ local function interactionDistance(interaction,root)
  return d
 end
 
+local function scannerClickCandidate(detector)
+ if not detector or not detector.Parent then return false,false end
+ if isLootClick(detector) then return true,true end
+ -- Unknown ClickDetectors on small item-shaped models are shown as *possible*
+ -- loot, but NEVER auto-clicked by the pickup function.
+ local node=detector.Parent
+ local part=interactionPart(detector)
+ if not part or not part:IsDescendantOf(workspace) then return false,false end
+ local ancestor=node
+ local model=nil
+ for i=1,5 do
+  if not ancestor or ancestor==workspace then break end
+  if isStaticFurniture(ancestor.Name) then return false,false end
+  if ancestor:IsA("Model") then
+   if ancestor:FindFirstChildOfClass("Humanoid") then return false,false end
+   if not model then model=ancestor end
+  end
+  ancestor=ancestor.Parent
+ end
+ if not model then return false,false end
+ local ok,size=pcall(function()return model:GetExtentsSize()end)
+ if not ok or not size or size.X>11 or size.Y>11 or size.Z>11 then
+  return false,false
+ end
+ if part.Size.X>11 or part.Size.Y>11 or part.Size.Z>11 then
+  return false,false
+ end
+ return true,false
+end
+local function lootAdornee(from,part,verified)
+ if not from then return part end
+ local node=from
+ if node:IsA("ProximityPrompt") or node:IsA("ClickDetector") then
+  node=node.Parent
+ end
+ if node and node:IsA("Attachment") then node=node.Parent end
+ for i=1,3 do
+  if not node or node==workspace then break end
+  if node:IsA("Tool") then return node end
+  if node:IsA("Model") and not node:FindFirstChildOfClass("Humanoid") and
+     not isStaticFurniture(node.Name) then
+   local ok,size=pcall(function()return node:GetExtentsSize()end)
+   if ok and size and size.X<=13 and size.Y<=13 and size.Z<=13 then
+    -- Choose a model around an actual item, not an entire room.
+    return node
+   end
+  end
+  node=node.Parent
+ end
+ return part
+end
+local function isWorldLoot(node)
+ if not node or not node:IsDescendantOf(workspace) then return false end
+ if isStaticFurniture(node.Name) then return false end
+ local ancestor=node
+ for i=1,5 do
+  if not ancestor or ancestor==workspace then break end
+  if ancestor:IsA("Model") and ancestor:FindFirstChildOfClass("Humanoid") then
+   return false
+  end
+  ancestor=ancestor.Parent
+ end
+ return true
+end
+local function shortMoney(v)
+ if not v then return "?" end
+ if v>=1000000 then return string.format("%.1fm",v/1000000) end
+ if v>=10000 then return string.format("%.1fk",v/1000) end
+ if v%1==0 then return tostring(math.floor(v)) end
+ return string.format("%.1f",v)
+end
 local function isLiftName(name)
  local s=tostring(name or ""):lower()
  return s=="lift" or s=="elevator" or s=="лифт" or
