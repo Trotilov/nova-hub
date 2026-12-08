@@ -171,9 +171,19 @@ local function isLootClick(detector)
   return false
  end
  if itemPrice(node) then return true end
- if node:GetAttribute("IsLoot")==true or node:GetAttribute("Pickup")==true or
-    node:GetAttribute("Collectible")==true or node:GetAttribute("IsItem")==true then
-  return true
+ local ancestor=node
+ for i=1,5 do
+  if not ancestor or ancestor==workspace then break end
+  if ancestor:GetAttribute("IsLoot")==true or
+     ancestor:GetAttribute("Pickup")==true or
+     ancestor:GetAttribute("Collectible")==true or
+     ancestor:GetAttribute("IsItem")==true then return true end
+  if (ancestor:IsA("Folder") or ancestor:IsA("Model")) and
+      hasAny(ancestor.Name,{"lootitems","loot_items","droppeditems",
+                            "worlditems","collectibles","pickups"}) then
+   return true
+  end
+  ancestor=ancestor.Parent
  end
  return hasAny(name,{"pickup","collectible","looseitem","loose_item","scrap","medkit",
                       "money","cash","valuable","itemdrop","item_drop","treasureitem"})
@@ -512,11 +522,11 @@ local topDebug=row("Цена и предметы (проверка)",function()
  if best then
   setStatus("Самый дорогой: "..tostring(best.name):sub(1,38)..
    "\nЦена: "..tostring(best.price).." | с ценой: "..withPrice.."/"..total..
-   "\nClickDetector лута: "..tableClicks,14)
+   "\nClickAPI: "..(type(fireclickdetector)=="function" and "ДА" or "НЕТ").." | кликов: "..tableClicks,14)
  else
   setStatus("Цена лута не найдена в доступных данных."..
    "\nКандидатов: "..total.." | с ценой: "..withPrice..
-   "\nClickDetector лута: "..tableClicks,14)
+   "\nClickAPI: "..(type(fireclickdetector)=="function" and "ДА" or "НЕТ").." | кликов: "..tableClicks,14)
  end
 end)
 local placeButton=row("Проверить PlaceId",function()
