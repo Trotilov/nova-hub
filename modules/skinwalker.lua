@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.5 TEST (directional proximity warning)
+-- NOVA SKINWALKER v0.10.6 TEST (12 mascot expressions; UI only)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.5 TEST"
+local NOVA_VERSION="v0.10.6 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0105_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0106_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -558,7 +558,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.5",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.6",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -956,7 +956,12 @@ local function modeRow(label,states)
 end
 scroll=pages.home
 -- Original PNG mascots at native artwork resolution; no palette reduction.
-local mascotUI={status="не загружены",ready=false,loading=false,alert=false,happy=false,tapUntil=0,novaTap=0,lirTap=0}
+local mascotUI={status="не загружены",ready=false,loading=false,alert=false,happy=false,
+ uri=nil,assetLoading=false,assetStatus="ожидание",assetDeadline=0,
+ novaTap=0,lirTap=0,novaUntil=0,lirUntil=0,lastTap=os.clock(),
+ lastNovaTap=-100,burst=0,nextIdle=os.clock()+14,idleUntil=0,
+ novaIdle=0,lirIdle=0,novaMood=0,lirMood=0}
+
 do
  local m=mascotUI
  m.card=obj("Frame",{Name="Mascots",Visible=cfg.mascots,ZIndex=2,
@@ -970,9 +975,10 @@ do
  local function makeMascot(name,index,color,key,tagKey)
   local holder=obj("Frame",{ZIndex=2,Size=UDim2.new(.5,-3,1,0),Position=UDim2.new(index*.5,2,0,0),
    BackgroundTransparency=1},m.card)
-  local pic=art.bind(obj("ImageButton",{Name=name,BackgroundTransparency=1,AutoButtonColor=false,
-   ZIndex=2,Size=UDim2.fromOffset(90,74),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,2),
-   Image="",ScaleType=Enum.ScaleType.Stretch},holder),key)
+  local pic=obj("ImageButton",{Name=name,BackgroundTransparency=1,AutoButtonColor=false,
+   ZIndex=2,Size=UDim2.fromOffset(76,76),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,0),
+   Image="",ScaleType=Enum.ScaleType.Stretch},holder)
+  art.select(pic,key)
   local tag=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(48,17,32),BackgroundTransparency=.3,BorderSizePixel=0,
    AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,76),Size=UDim2.fromOffset(58,23),ZIndex=3,
    Text=name,Font=Enum.Font.GothamMedium,TextSize=10,TextColor3=color},holder)
@@ -986,24 +992,87 @@ do
  end
  m.nova,m.novaTag,m.novaFallback,m.novaTagArt=makeMascot("Нова",0,Color3.fromRGB(255,232,241),"nova_idle","nova_tag")
  m.lir,m.lirTag,m.lirFallback,m.lirTagArt=makeMascot("Лир",1,Color3.fromRGB(245,219,192),"lir_idle","lir_tag")
+ -- New atlas: 6 columns x 2 rows, 168 px square cells, aligned baselines.
+ -- Nova: idle, happy, curious, annoyed, love, alarm.
+ -- Lir: idle, cheese, curious, sleep, excited, shy.
+ function m.loadAsset(force)
+  if m.assetLoading or (m.uri and not force) then return end
+  m.assetLoading=true m.assetStatus="загрузка эмоций"
+  task.spawn(function()
+   local ok,result=pcall(function()
+    local register=type(getcustomasset)=="function" and getcustomasset or (type(getsynasset)=="function" and getsynasset or nil)
+    if not register or type(writefile)~="function" then error("нет API изображений") end
+    local file="nova_mascots_0106.png"
+    local function valid(bytes)
+     return type(bytes)=="string" and #bytes==647774 and bytes:sub(1,8)==string.char(137,80,78,71,13,10,26,10)
+    end
+    local bytes
+    if type(readfile)=="function" and not force then
+     local found,cached=pcall(readfile,file)
+     if found and valid(cached) then bytes=cached end
+    end
+    if not bytes then
+     bytes=game:HttpGet("https://raw.githubusercontent.com/Trotilov/nova-hub/main/assets/nova_mascots_0106.png",true)
+     if not valid(bytes) then error("PNG не получен или повреждён") end
+     writefile(file,bytes)
+    end
+    local uri=register(file)
+    if type(uri)~="string" or uri=="" then error("API не вернул изображение") end
+    return uri
+   end)
+   if not active then return end
+   m.assetLoading=false
+   if ok then
+    m.uri=result m.assetStatus="12 эмоций" m.assetDeadline=os.clock()+12
+   else
+    m.assetStatus="старые спрайты: "..tostring(result):sub(1,80)
+   end
+   m.draw()
+  end)
+ end
+ local function setExpression(pic,row,col,oldKey)
+  if m.uri then
+   if pic.Image~=m.uri then pic.Image=m.uri end
+   local offset=Vector2.new(col*168,row*168)
+   if pic.ImageRectOffset~=offset then pic.ImageRectOffset=offset end
+   pic.ImageRectSize=Vector2.new(168,168)
+   pic.Size=UDim2.fromOffset(76,76)
+   art.keys[pic]=nil
+  else
+   if art.uri and pic.Image~=art.uri then pic.Image=art.uri end
+   art.select(pic,oldKey)
+   local rect=art.rects[oldKey]
+   pic.Size=UDim2.fromOffset(74*rect[3]/rect[4],74)
+  end
+ end
  function m.draw()
   m.card.Visible=cfg.mascots
   pageHost.Size=UDim2.new(1,-16,1,cfg.mascots and -208 or -104)
-  m.loading=art.loading
-  m.ready=art.uri~=nil
-  m.status=art.status
+  m.loading=art.loading or m.assetLoading
+  m.ready=m.uri~=nil or art.uri~=nil
+  m.status=m.assetStatus
   if not cfg.mascots then return end
-  local tapped=os.clock()<m.tapUntil
-  local novaKey=(m.alert or (tapped and m.novaTap>0)) and "nova_alert" or "nova_idle"
-  local lirKey=(m.happy or (tapped and m.lirTap>0)) and "lir_happy" or "lir_idle"
-  for _,entry in ipairs({{m.nova,novaKey},{m.lir,lirKey}}) do
-   local pic,key=entry[1],entry[2]
-   local rect=art.rects[key]
-   pic.Size=UDim2.fromOffset(74*rect[3]/rect[4],74)
-   art.select(pic,key)
+  local now=os.clock()
+  if m.uri and m.assetDeadline>0 and now>m.assetDeadline then
+   if not m.nova.IsLoaded or not m.lir.IsLoaded then
+    m.uri=nil m.assetStatus="старые спрайты: не загрузились эмоции"
+   end
+   m.assetDeadline=0
   end
+  if now>=m.nextIdle then
+   m.nextIdle=now+math.random(14,26) m.idleUntil=now+3.5
+   m.novaIdle=math.random(0,2)
+   m.lirIdle=math.random(0,2)==2 and 4 or 2
+  end
+  local novaCol=now<m.novaUntil and m.novaMood or (m.happy and 4 or (now<m.idleUntil and m.novaIdle or 0))
+  local lirCol=now<m.lirUntil and m.lirMood or (m.happy and 4 or (now-m.lastTap>45 and 3 or (now<m.idleUntil and m.lirIdle or 0)))
+  if m.alert then novaCol=5 end
+  setExpression(m.nova,0,novaCol,novaCol==5 and "nova_alert" or "nova_idle")
+  setExpression(m.lir,1,lirCol,(lirCol==1 or lirCol==4) and "lir_happy" or "lir_idle")
   m.novaTag.Text=m.alert and "NPC рядом" or "Нова"
   m.lirTag.Text=m.happy and "Лир / ура!" or "Лир"
+  m.ready=m.uri~=nil or art.uri~=nil
+  m.status=m.assetStatus
   local novaLoaded=m.ready and m.nova.IsLoaded
   local lirLoaded=m.ready and m.lir.IsLoaded
   local novaTagLoaded=novaLoaded and m.novaTagArt.IsLoaded and not m.alert
@@ -1016,22 +1085,31 @@ do
   m.lirFallback.Visible=not lirLoaded
   m.novaFallback.Text=m.loading and "Загрузка спрайта..." or "Спрайт недоступен"
   m.lirFallback.Text=m.novaFallback.Text
-  if novaLoaded and lirLoaded then m.status="полноцветный атлас загружен" end
+  if novaLoaded and lirLoaded and m.uri then m.status="12 эмоций загружены" end
  end
  function m.load(force)
   art.load(force)
+  m.loadAsset(force)
   m.draw()
  end
  con(m.nova.MouseButton1Click:Connect(function()
-  m.novaTap=m.novaTap+1 m.lirTap=0 m.tapUntil=os.clock()+3
-  local lines={"Лир, не трогай ушко!","Кусь не засчитан.","Я вообще-то работаю!","Ладно, держи сыр."}
-  setStatus(lines[(m.novaTap-1)%#lines+1],4)
+  local now=os.clock()
+  m.burst=now-m.lastNovaTap<.7 and m.burst+1 or 1
+  m.lastNovaTap=now m.lastTap=now
+  m.novaTap=m.novaTap+1 m.novaUntil=now+3
+  local moods={1,4,1,2}
+  m.novaMood=m.burst>=4 and 3 or moods[(m.novaTap-1)%#moods+1]
+  local lines={[1]="Мрр... ещё, крыска!",[4]="Любимая крыска!",[2]="М? Что такое?",[3]="Я щекотки боюсь, зараза!"}
+  setStatus(lines[m.novaMood],4)
   m.draw()
  end))
  con(m.lir.MouseButton1Click:Connect(function()
-  m.lirTap=m.lirTap+1 m.novaTap=0 m.tapUntil=os.clock()+3
-  local lines={"Сыр получен!","Крыска довольна.","Лир: ещё сыра!","Крыска работает за сыр."}
-  setStatus(lines[(m.lirTap-1)%#lines+1],4)
+  local now=os.clock()
+  m.lastTap=now m.lirTap=m.lirTap+1 m.lirUntil=now+3
+  local moods={1,4,5,1,2}
+  m.lirMood=moods[(m.lirTap-1)%#moods+1]
+  local lines={[1]="Сыр получен!",[4]="Крыска в восторге!",[5]="Лир: ой...",[2]="Лир: где сыр?"}
+  setStatus(lines[m.lirMood],4)
   m.draw()
  end))
  m.load()
@@ -1167,7 +1245,7 @@ end)
 drawMascotToggle()
 row("Проверить изображения",function()
  setStatus("Спрайты: "..mascotUI.status,9)
- if not mascotUI.ready or not mascotUI.nova.IsLoaded then mascotUI.load(true) end
+ if not mascotUI.uri or not mascotUI.ready or not mascotUI.nova.IsLoaded then mascotUI.load(true) end
 end)
 local manualLiftButton
 manualLiftButton=row(manualLiftCenter and "Сбросить метку лифта" or "Отметить лифт здесь",function()
@@ -1935,4 +2013,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.5 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.6 TEST launched; PlaceId:",game.PlaceId)
