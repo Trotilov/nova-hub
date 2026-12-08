@@ -1,4 +1,4 @@
--- NOVA SKINWALKER / PERMANENT LOADER 1.19
+-- NOVA SKINWALKER / PERMANENT LOADER 1.20
 -- This URL stays the same. Reject versions older than the current release.
 local env=(type(getgenv)=="function" and getgenv()) or _G
 if env.NOVA_SKINWALKER_LOADING then
@@ -18,8 +18,8 @@ local function versionScore(v)
  if not a then return 0 end
  return tonumber(a)*1000000+tonumber(b)*1000+tonumber(c)
 end
-local minVersion=versionScore("v0.11.7")
-local pinnedCommit="a42d3c32580780a10e33e2ccf3edd9d6bf479177"
+local minVersion=versionScore("v0.11.8")
+local pinnedCommit="7219a690480c35c16042732aa604c4d69b908e76"
 env.NOVA_SKINWALKER_LOADING=true
 local ok,err=pcall(function()
  local prefix="https://raw.githubusercontent.com/Trotilov/nova-hub/"
@@ -52,7 +52,7 @@ local ok,err=pcall(function()
   end
  end
  if not fn then
-  error("Не получила v0.11.7+: "..table.concat(tried," | "))
+  error("Не получила v0.11.8+: "..table.concat(tried," | "))
  end
  notice("Загружаю "..version.." (источник "..from..")")
  fn()
