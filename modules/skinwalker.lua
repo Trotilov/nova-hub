@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.7.1 SAFE (mobile controls hotfix; auto-drop removed)
+-- NOVA SKINWALKER v0.8 SAFE (four-tab compact redesign, no virtual PC input)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -289,15 +289,15 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_SAFE071",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V08_TABS",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
  workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
-local panelH=math.max(245,math.min(338,H-22))
+local panelH=math.max(250,math.min(353,H-24))
 local panel=obj("Frame",{
  Name="Panel",BackgroundColor3=Color3.fromRGB(15,13,22),BorderSizePixel=0,
- Size=UDim2.fromOffset(250,panelH),
+ Size=UDim2.fromOffset(258,panelH),
  Position=UDim2.new(0,14,.5,-panelH/2),Active=true
 },gui)
 corner(panel,13)
@@ -315,7 +315,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.7.1 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8 SAFE",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -383,36 +383,93 @@ con(openButton.MouseButton1Click:Connect(function()
  panel.Visible=true
  openButton.Visible=false
 end))
-local sub=obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-20,0,15),Position=UDim2.fromOffset(10,41),
- Text="NPC — вся карта · Лут — рядом",
- TextColor3=Color3.fromRGB(194,177,192),TextSize=9,Font=Enum.Font.Gotham,
- TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top
+-- NOVA's four-page compact interface: no new abilities, no virtual PC input.
+local pages={}
+local currentPage="home"
+local pageNames={home="ГЛАВНАЯ",esp="ESP",farm="АВТОФАРМ",player="ИГРОК",settings="НАСТРОЙКИ"}
+local topLabel=obj("TextLabel",{
+ BackgroundTransparency=1,Position=UDim2.fromOffset(10,42),
+ Size=UDim2.new(1,-22,0,19),Text=pageNames.home,
+ Font=Enum.Font.GothamBold,TextSize=11,TextColor3=Color3.fromRGB(242,106,135),
+ TextXAlignment=Enum.TextXAlignment.Left
 },panel)
-local scroll=obj("ScrollingFrame",{
- BackgroundTransparency=1,BorderSizePixel=0,
- Size=UDim2.new(1,-16,1,-133),Position=UDim2.fromOffset(9,60),
- ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(229,68,95),
- CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y
+local backButton=obj("TextButton",{
+ Visible=false,BackgroundColor3=Color3.fromRGB(39,30,43),BorderSizePixel=0,
+ Position=UDim2.fromOffset(9,39),Size=UDim2.fromOffset(77,23),
+ Text="< НАЗАД",Font=Enum.Font.GothamBold,TextSize=11,
+ TextColor3=Color3.fromRGB(255,235,240)
 },panel)
-obj("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,3)},scroll)
-obj("UIPadding",{
- PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,6),
- PaddingRight=UDim.new(0,7),PaddingLeft=UDim.new(0,3)
-},scroll)
+corner(backButton,6)
+local pageHost=obj("Frame",{
+ BackgroundTransparency=1,ClipsDescendants=true,
+ Position=UDim2.fromOffset(9,66),Size=UDim2.new(1,-18,1,-141)
+},panel)
+local function makePage(name)
+ local sc=obj("ScrollingFrame",{
+  Name=name,Visible=false,BackgroundTransparency=1,BorderSizePixel=0,
+  Size=UDim2.fromScale(1,1),
+  CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+  ScrollingDirection=Enum.ScrollingDirection.Y,
+  ScrollBarThickness=2,ScrollBarImageColor3=Color3.fromRGB(235,64,100)
+ },pageHost)
+ obj("UIListLayout",{
+  SortOrder=Enum.SortOrder.LayoutOrder,
+  Padding=UDim.new(0,4)
+ },sc)
+ obj("UIPadding",{
+  PaddingTop=UDim.new(0,2),PaddingBottom=UDim.new(0,8),
+  PaddingLeft=UDim.new(0,2),PaddingRight=UDim.new(0,5)
+ },sc)
+ pages[name]=sc
+ return sc
+end
+local scroll=makePage("home")
+makePage("esp")
+makePage("farm")
+makePage("player")
+makePage("settings")
+local toggleViews={}
+local function redrawToggles()
+ for _,views in pairs(toggleViews) do
+  for _,draw in ipairs(views) do draw() end
+ end
+end
+local function showPage(name)
+ if not pages[name] then return end
+ currentPage=name
+ for key,sc in pairs(pages) do
+  sc.Visible=(key==name)
+ end
+ topLabel.Text=pageNames[name] or name
+ if name=="home" then
+  topLabel.Position=UDim2.fromOffset(10,42)
+ else
+  topLabel.Position=UDim2.fromOffset(94,42)
+ end
+ backButton.Visible=name~="home"
+ pages[name].CanvasPosition=Vector2.new(0,0)
+ redrawToggles()
+end
+con(backButton.MouseButton1Click:Connect(function()showPage("home")end))
 statusLine=obj("TextLabel",{
- BackgroundColor3=Color3.fromRGB(35,29,39),BorderSizePixel=0,
- Size=UDim2.new(1,-18,0,62),Position=UDim2.new(0,9,1,-68),
- Text="Запуск...",TextSize=10,TextColor3=Color3.fromRGB(230,216,231),
+ BackgroundColor3=Color3.fromRGB(31,26,38),BorderSizePixel=0,
+ Size=UDim2.new(1,-18,0,64),Position=UDim2.new(0,9,1,-69),
+ Text="NOVA: загружаю...",TextSize=10,
+ TextColor3=Color3.fromRGB(230,216,231),
  Font=Enum.Font.Code,TextWrapped=true,
  TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center
 },panel)
-corner(statusLine,8)
-obj("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},statusLine)
+corner(statusLine,7)
+obj("UIPadding",{
+ PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)
+},statusLine)
+local order=0
 local function row(label,click)
+ order=order+1
  local b=obj("TextButton",{
-  BackgroundColor3=Color3.fromRGB(37,32,44),BorderSizePixel=0,
-  Size=UDim2.new(1,-2,0,29),Text="  "..label,TextSize=11,
+  LayoutOrder=order,BackgroundColor3=Color3.fromRGB(38,32,46),
+  BorderSizePixel=0,Size=UDim2.new(1,-2,0,31),
+  Text="  "..label,TextSize=11,
   TextColor3=Color3.fromRGB(247,238,244),
   Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
  },scroll)
@@ -424,23 +481,63 @@ local function row(label,click)
  return b
 end
 local function section(txt)
- local v=obj("TextLabel",{
-  BackgroundTransparency=1,Size=UDim2.new(1,-4,0,20),Text="  "..txt,
-  TextColor3=Color3.fromRGB(244,81,108),TextSize=11,
+ order=order+1
+ return obj("TextLabel",{
+  LayoutOrder=order,BackgroundTransparency=1,
+  Size=UDim2.new(1,-4,0,19),Text="  "..txt,
+  TextColor3=Color3.fromRGB(244,81,108),TextSize=10,
   Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Left
  },scroll)
- return v
 end
 local function toggle(label,key)
  local b
  local function draw()
   b.Text=(cfg[key] and "  ●  " or "  ○  ")..label
-  b.TextColor3=cfg[key] and Color3.fromRGB(255,145,164) or Color3.fromRGB(247,238,244)
+  b.TextColor3=cfg[key] and Color3.fromRGB(255,145,164)
+   or Color3.fromRGB(247,238,244)
  end
- b=row("",function() cfg[key]=not cfg[key];draw() end)
+ b=row("",function()
+  cfg[key]=not cfg[key]
+  for _,fn in ipairs(toggleViews[key] or {}) do fn() end
+ end)
+ toggleViews[key]=toggleViews[key] or {}
+ table.insert(toggleViews[key],draw)
  draw()
  return b
 end
+
+-- Home uses four small 2x2 navigation tiles and two quick toggles.
+scroll=pages.home
+section("РАЗДЕЛЫ")
+order=order+1
+local homeGrid=obj("Frame",{
+ LayoutOrder=order,BackgroundTransparency=1,
+ Size=UDim2.new(1,-2,0,98)
+},scroll)
+local function homeTile(label,key,colIndex,rowIndex)
+ local b=obj("TextButton",{
+  Position=UDim2.new(colIndex*.5,colIndex==0 and 0 or 3,0,rowIndex*51),
+  Size=UDim2.new(.5,-3,0,46),
+  BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(43,32,49),
+  Text=label,TextWrapped=true,
+  TextColor3=Color3.fromRGB(250,229,235),
+  Font=Enum.Font.GothamBold,TextSize=11
+ },homeGrid)
+ corner(b,8)
+ obj("UIStroke",{
+  Color=Color3.fromRGB(166,51,82),Thickness=1,Transparency=.55
+ },b)
+ con(b.MouseButton1Click:Connect(function()showPage(key)end))
+end
+homeTile("ESP\nМонстры, лут","esp",0,0)
+homeTile("АВТОФАРМ\nСбор, лифт","farm",1,0)
+homeTile("ИГРОК\nСвет, скорость","player",0,1)
+homeTile("НАСТРОЙКИ\nПроверки","settings",1,1)
+section("БЫСТРЫЙ ДОСТУП")
+toggle("ESP монстров","monster")
+toggle("Автосбор предметов","collect")
+
+scroll=pages.esp
 section("ПОДСВЕТКА")
 toggle("Монстры и NPC: ESP по всей карте","monster")
 toggle("Лут и предметы","loot")
@@ -449,9 +546,38 @@ toggle("Лифт / выход","elevator")
 toggle("Настоящие игроки","players")
 toggle("Предупреждение о близком NPC","nearby")
 toggle("Небольшие подписи без фона (макс. 4)","labels")
-section("УДОБСТВО")
+section("РАДИУС")
+local rangeButton
+rangeButton=row("Радиус лута / лифта: 100 studs",function()
+ local values={70,100,150}
+ local index=1
+ for i,v in ipairs(values) do if v==cfg.range then index=i break end end
+ cfg.range=values[index%#values+1]
+ rangeButton.Text="  Радиус лута / лифта: "..cfg.range.." studs"
+end)
+
+scroll=pages.farm
+section("АВТОМАТИЗАЦИЯ")
 toggle("Автоподбор лута","collect")
 toggle("Не собирать в зоне лифта","protectElevator")
+section("ЛИФТ")
+local manualLiftButton
+manualLiftButton=row("Запомнить зону лифта здесь",function()
+ if manualLiftCenter then
+  manualLiftCenter=nil
+  manualLiftButton.Text="  Запомнить зону лифта здесь"
+  setStatus("Ручная зона лифта очищена",5)
+ else
+  local root=getRoot()
+  if not root then setStatus("Персонаж не найден",5) return end
+  manualLiftCenter=root.Position
+  manualLiftButton.Text="  Убрать ручную зону лифта"
+  setStatus("Лифт отмечен: защита подбора в радиусе 16 studs",7)
+ end
+end)
+
+scroll=pages.player
+section("ПЕРСОНАЖ")
 toggle("Fullbright","fullbright")
 local speedToggle=toggle("Скорость ходьбы","speed")
 local speedButton
@@ -508,29 +634,9 @@ row("Проверить РЕАЛЬНУЮ скорость",function()
   end
  end)
 end)
-local rangeButton
-rangeButton=row("Радиус лута / лифта: 100 studs",function()
- local values={70,100,150}
- local index=1
- for i,v in ipairs(values) do if v==cfg.range then index=i break end end
- cfg.range=values[index%#values+1]
- rangeButton.Text="  Радиус лута / лифта: "..cfg.range.." studs"
-end)
+
+scroll=pages.settings
 section("ДИАГНОСТИКА")
-local manualLiftButton
-manualLiftButton=row("Запомнить зону лифта здесь",function()
- if manualLiftCenter then
-  manualLiftCenter=nil
-  manualLiftButton.Text="  Запомнить зону лифта здесь"
-  setStatus("Ручная зона лифта очищена",5)
- else
-  local root=getRoot()
-  if not root then setStatus("Персонаж не найден",5) return end
-  manualLiftCenter=root.Position
-  manualLiftButton.Text="  Убрать ручную зону лифта"
-  setStatus("Лифт отмечен: защита подбора в радиусе 16 studs",7)
- end
-end)
 local manualReport=""
 local diagnostics=row("Проверить игровые объекты",function()
  local me=getRoot()
@@ -579,6 +685,8 @@ local placeButton=row("Проверить PlaceId",function()
  setStatus("PlaceId: "..tostring(game.PlaceId)..
  "\nИзвестный стартовый PlaceId: 123104944483519\nВозможно, раунд проходит в другом Place.",10)
 end)
+scroll=pages.home
+showPage("home")
 
 -- Touch-friendly drag from header only.
 local dragging=false
@@ -993,4 +1101,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.7.1 SAFE launched; auto-drop disabled; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.8 SAFE tabs launched; PlaceId:",game.PlaceId)
