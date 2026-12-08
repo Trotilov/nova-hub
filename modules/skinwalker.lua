@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.4 TEST (AutoDoor obstructing-leaf reset)
+-- NOVA SKINWALKER v0.11.5 TEST (AntiDonat display and interaction follow-up)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.4 TEST"
+local NOVA_VERSION="v0.11.5 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0114_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0115_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.4",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.5",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1350,6 +1350,7 @@ do
    local props=a.saved[it]
    if not props then props={} a.saved[it]=props end
    if props[prop]==nil then props[prop]={value=it[prop]} end
+   props[prop].hidden=value
    if it[prop]~=value then it[prop]=value end
   end)
  end
@@ -1397,35 +1398,77 @@ do
  end
  local function displayName(value)
   local n=norm(value)
-  if n=="flamethrower" or n=="flamethrowerdisplay" or n=="flamethrowerstand" or n=="flamethrowerproduct" then return "flame" end
-  if n=="revolver" or n=="revolverdisplay" or n=="revolverstand" or n=="revolverproduct" then return "revolver" end
+  for _,pair in ipairs({{"flamethrower","flame"},{"revolver","revolver"}}) do
+   local name,key=pair[1],pair[2]
+   for _,extra in ipairs({"","display","stand","product","model","showcase","shop","preview","offer","donate","donat","robux"}) do
+    if n==name..extra or n==extra..name then return key end
+   end
+  end
  end
  local function purchaseKey(value)
   local n=norm(value)
-  if n=="buyflamethrower" or n=="purchaseflamethrower" then return "flame" end
-  if n=="buyrevolver" or n=="purchaserevolver" then return "revolver" end
+  for _,pair in ipairs({{"flamethrower","flame"},{"revolver","revolver"}}) do
+   for _,verb in ipairs({"buy","purchase"}) do
+    if n:find(verb..pair[1],1,true)==1 or n:find(pair[1]..verb,1,true)==1 then return pair[2] end
+   end
+  end
  end
  local function insideLift(node)
   local part=partOf(node)
   return hasLiftAncestor(node) or (part and liftZoneInside(part.Position,0))
  end
+ -- Only local presentation and normal interaction affordances are changed.
+ function a.enforce()
+  if not cfg.antiDonat then
+   if next(a.saved) then a.restore() end
+   return
+  end
+  for it,props in pairs(a.saved) do
+   if it.Parent then
+    for prop,old in pairs(props) do
+     local value=old.hidden
+     if value~=nil then pcall(function() if it[prop]~=value then it[prop]=value end end) end
+    end
+   end
+  end
+ end
  function a.world(nodes)
   if not cfg.antiDonat then return end
   local n,models,promptCount=0,{},0
-  local hints={}
-  local function hint(it)
-   if #hints<6 then hints[#hints+1]=it:GetFullName():sub(-125) end
+  local hints,anchors,named={},{},{}
+  local function hint(it,tag)
+   if #hints<12 then hints[#hints+1]=tag.." "..it:GetFullName():sub(-135) end
+  end
+  local function safe(node)
+   if not node or not node:IsDescendantOf(workspace) then return false end
+   local parent=node
+   while parent and parent~=workspace do
+    if parent:IsA("Tool") or (parent:IsA("Model") and parent:FindFirstChildOfClass("Humanoid")) then return false end
+    parent=parent.Parent
+   end
+   if node:IsA("BasePart") then return node.Size.Magnitude<=16 end
+   if not node:IsA("Model") then return false end
+   local _,size=node:GetBoundingBox()
+   if size.Magnitude>18 then return false end
+   for _,it in ipairs(node:GetDescendants()) do
+    if it:IsA("Tool") or it:IsA("Humanoid") then return false end
+   end
+   return true
   end
   local function findDisplay(node,key)
-   for i=1,6 do
+   if not node then return end
+   local original=node
+   local part=partOf(node)
+   if part and part:IsDescendantOf(workspace) then anchors[#anchors+1]={key=key,pos=part.Position,node=original} end
+   for i=1,7 do
     if not node or node==workspace or node:IsA("Tool") then break end
-    if node:IsA("Model") and displayName(node.Name)==key and
-       not node:FindFirstChildOfClass("Humanoid") and insideLift(node) then
+    if (node:IsA("Model") or node:IsA("BasePart")) and displayName(node.Name)==key and safe(node) then
      models[node]=true
      return
     end
     node=node.Parent
    end
+   hint(original,"anchor")
   end
   local function sign(it)
    local title,cta=nil,nil
@@ -1440,42 +1483,70 @@ do
    local node=it.Adornee or it.Parent
    local key=cta or title
    if key and (cta or (node and insideLift(node))) then
-    -- Exact advertising text; never hide a whole shared HUD.
-    hide(it,"Enabled",false) n=n+1 hint(it)
+    hide(it,"Enabled",false) n=n+1 hint(it,"sign")
     findDisplay(node,key)
    end
   end
   for _,it in ipairs(nodes) do
    if it:IsA("ProximityPrompt") then
-    local key=purchaseKey(it.ActionText) or purchaseKey(it.ObjectText)
-    if not key and norm(it.ActionText)=="buy" then key=displayName(it.ObjectText) end
+    local action,object=it.ActionText,it.ObjectText
+    local key=purchaseKey(action) or purchaseKey(object) or purchaseKey(action.." "..object)
+    if not key and norm(action)=="buy" then key=displayName(object) end
     if key then
-     hide(it,"Enabled",false) promptCount=promptCount+1 hint(it)
+     hide(it,"Enabled",false) promptCount=promptCount+1 hint(it,"buy ["..action.." / "..object.."]")
      findDisplay(it.Parent,key)
     end
    elseif it:IsA("BillboardGui") or it:IsA("SurfaceGui") then
     sign(it)
+   elseif it:IsA("Model") or it:IsA("BasePart") then
+    local key=displayName(it.Name)
+    if key then named[#named+1]={node=it,key=key} end
    end
   end
-  -- Some games parent world-space signs under PlayerGui instead of Workspace.
   for _,it in ipairs(playerGui:GetDescendants()) do
-   if not it:IsDescendantOf(gui) and (it:IsA("BillboardGui") or it:IsA("SurfaceGui")) then sign(it) end
+   if not it:IsDescendantOf(gui) then
+    if it:IsA("BillboardGui") or it:IsA("SurfaceGui") then sign(it)
+    elseif it:IsA("TextLabel") or it:IsA("TextButton") then
+     if purchaseKey(it.Text) then
+      hide(it,"Visible",false)
+      local button=buttonFor(it)
+      if button then hide(button,"Visible",false) end
+     end
+    end
+   end
+  end
+  -- A separate display mesh can be a sibling of the sign. Accept only an
+  -- explicitly named, compact object near a matching, confirmed advert.
+  for _,entry in ipairs(named) do
+   local node=entry.node
+   if not models[node] and safe(node) then
+    local part=partOf(node)
+    if part then
+     for _,anchor in ipairs(anchors) do
+      if anchor.key==entry.key and (part.Position-anchor.pos).Magnitude<=7 and
+        (insideLift(node) or node.Parent==anchor.node.Parent or anchor.node:IsDescendantOf(node)) then
+       models[node]=true
+       break
+      end
+     end
+    end
+   end
   end
   local m=0
   for model in pairs(models) do
-   local safe=true
-   for _,it in ipairs(model:GetDescendants()) do
-    if it:IsA("Tool") or it:IsA("Humanoid") or (it:IsA("BasePart") and not it.Anchored) then safe=false break end
-   end
-   if safe then
-    for _,it in ipairs(model:GetDescendants()) do
+   if safe(model) then
+    local descendants=model:GetDescendants()
+    descendants[#descendants+1]=model
+    for _,it in ipairs(descendants) do
      if it:IsA("BasePart") then hide(it,"LocalTransparencyModifier",1)
      elseif it:IsA("Decal") or it:IsA("Texture") then hide(it,"Transparency",1)
      elseif it:IsA("BillboardGui") or it:IsA("SurfaceGui") then hide(it,"Enabled",false)
      elseif it:IsA("ParticleEmitter") or it:IsA("Beam") or it:IsA("Trail") then hide(it,"Enabled",false)
+     elseif it:IsA("ProximityPrompt") then hide(it,"Enabled",false)
+     elseif it:IsA("ClickDetector") then hide(it,"MaxActivationDistance",0)
      end
     end
-    m=m+1
+    m=m+1 hint(model,"model")
    end
   end
   a.worldCount=n a.modelCount=m
@@ -2422,6 +2493,7 @@ task.spawn(function()
     autoCollect()
    end
    autoDoor()
+   antiDonat.enforce()
    if now-lastHud>1.5 then
     lastHud=now
     antiDonat.ui()
@@ -2454,4 +2526,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.4 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.5 TEST launched; PlaceId:",game.PlaceId)
