@@ -506,13 +506,33 @@ local function toggle(label,key)
  return b
 end
 
--- Home: only four navigation controls and two frequent actions.
+-- Home uses four small 2x2 navigation tiles and two quick toggles.
 scroll=pages.home
 section("РАЗДЕЛЫ")
-row("ESP   /   Монстры, лут, ценности",function()showPage("esp")end)
-row("АВТОФАРМ   /   Сбор и лифт",function()showPage("farm")end)
-row("ИГРОК   /   Скорость и свет",function()showPage("player")end)
-row("НАСТРОЙКИ   /   Диагностика",function()showPage("settings")end)
+order=order+1
+local homeGrid=obj("Frame",{
+ LayoutOrder=order,BackgroundTransparency=1,
+ Size=UDim2.new(1,-2,0,98)
+},scroll)
+local function homeTile(label,key,colIndex,rowIndex)
+ local b=obj("TextButton",{
+  Position=UDim2.new(colIndex*.5,colIndex==0 and 0 or 3,0,rowIndex*51),
+  Size=UDim2.new(.5,-3,0,46),
+  BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(43,32,49),
+  Text=label,TextWrapped=true,
+  TextColor3=Color3.fromRGB(250,229,235),
+  Font=Enum.Font.GothamBold,TextSize=11
+ },homeGrid)
+ corner(b,8)
+ obj("UIStroke",{
+  Color=Color3.fromRGB(166,51,82),Thickness=1,Transparency=.55
+ },b)
+ con(b.MouseButton1Click:Connect(function()showPage(key)end))
+end
+homeTile("ESP\nМонстры, лут","esp",0,0)
+homeTile("АВТОФАРМ\nСбор, лифт","farm",1,0)
+homeTile("ИГРОК\nСвет, скорость","player",0,1)
+homeTile("НАСТРОЙКИ\nПроверки","settings",1,1)
 section("БЫСТРЫЙ ДОСТУП")
 toggle("ESP монстров","monster")
 toggle("Автосбор предметов","collect")
