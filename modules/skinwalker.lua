@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.9 TEST (compact loot price markers)
+-- NOVA SKINWALKER v0.12.0 TEST (compact button and experimental wall noclip)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.9 TEST"
+local NOVA_VERSION="v0.12.0 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,lootArrow=true,valuableOnly=false
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,lootArrow=true,valuableOnly=false,noClip=false
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0119_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0120_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,15 +559,19 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.9",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.0",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
- Visible=false,Size=UDim2.fromOffset(64,29),Position=UDim2.new(0,10,.5,-16),
- BackgroundColor3=Color3.fromRGB(213,52,79),BorderSizePixel=0,
- Text="NOVA",TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=12
+ Name="NOVA_Compact",Visible=false,Size=UDim2.fromOffset(92,36),Position=UDim2.new(0,10,.5,-18),
+ BackgroundColor3=Color3.fromRGB(36,16,29),BorderSizePixel=0,AutoButtonColor=false,
+ Text="NOVA",TextColor3=Color3.fromRGB(255,230,240),Font=Enum.Font.GothamBold,TextSize=12
 },gui)
-corner(openButton,8)
+corner(openButton,9)
+art.paint(openButton,"chip",{ImageTransparency=.10})
+art.paint(openButton,"logo",{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(27,25),ZIndex=2})
+art.textMirror(openButton,{Position=UDim2.fromOffset(33,0),Size=UDim2.new(1,-37,1,0),TextSize=12,TextXAlignment=Enum.TextXAlignment.Left})
+obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(255,73,125),Thickness=1.4,Transparency=.12},openButton)
 local stopped=false
 local stop
 local function headButton(text,offset,fn)
@@ -1412,6 +1416,10 @@ modeRow("Скорость",{
  {label="24",flags={speed=true,speedValue=24}},
  {label="28",flags={speed=true,speedValue=28}},
  {label="32",flags={speed=true,speedValue=32}}
+})
+modeRow("NoClip / норки",{
+ {label="Выкл",off=true,flags={noClip=false}},
+ {label="Тест",warning=true,flags={noClip=true}}
 })
 modeRow("AutoDoor",{
  {label="Выкл",off=true,flags={autoDoor=false}},
@@ -2615,6 +2623,72 @@ local originalLighting={
 }
 local wasBright=false
 local originalSpeed=setmetatable({},{__mode="k"})
+-- Experimental wall-only noclip: never disable the character's floor collision.
+-- Only change nearby, vertical, thin, anchored wall geometry locally.
+local burrow={saved={},character=nil}
+do
+ local b=burrow
+ local function restore(part)
+  local old=b.saved[part]
+  b.saved[part]=nil
+  if old and part.Parent then pcall(function()part.CanCollide=old.value end) end
+ end
+ function b.restore()
+  for part in pairs(b.saved) do restore(part) end
+  b.character=nil
+ end
+ local function nearPart(part,position,margin)
+  local p=part.CFrame:PointToObjectSpace(position)
+  local h=part.Size*.5
+  return math.abs(p.X)<=h.X+margin and math.abs(p.Y)<=h.Y+margin and math.abs(p.Z)<=h.Z+margin
+ end
+ local function wall(part,normal)
+  if not part:IsA("BasePart") or not part.Anchored or not part.CanCollide then return false end
+  if math.abs(normal.Y)>.18 then return false end
+  local ch=part:FindFirstAncestorOfClass("Model")
+  if ch and ch:FindFirstChildOfClass("Humanoid") then return false end
+  if part:FindFirstAncestorOfClass("Tool") or hasLiftAncestor(part) then return false end
+  local cf,size=part.CFrame,part.Size
+  -- A vertical face must belong to a thin vertical slab, not a floor edge.
+  local vertical=math.abs(cf.UpVector.Y)>.95
+  if not vertical or size.Y<4 or math.min(size.X,size.Z)>3 then return false end
+  local name=part.Name:lower()
+  if hasAny(name,{"floor","ceiling","stairs","platform","ground","terrain","elevator","lift"}) then return false end
+  return true
+ end
+ function b.update()
+  local char,root,hum=getChar(),getRoot(),getHum()
+  if not active or not cfg.noClip or not char or not root or not hum or hum.Health<=0 then b.restore() return end
+  if b.character~=char then b.restore() b.character=char end
+  for part,old in pairs(b.saved) do
+   if not part.Parent or not nearPart(part,root.Position,3.2) then restore(part)
+   elseif part.CanCollide then part.CanCollide=false end
+  end
+  local move=hum.MoveDirection
+  local dir=Vector3.new(move.X,0,move.Z)
+  if dir.Magnitude<.1 then return end
+  dir=dir.Unit
+  local params=RaycastParams.new()
+  params.FilterType=Enum.RaycastFilterType.Exclude
+  params.FilterDescendantsInstances={char}
+  params.RespectCanCollide=true
+  local right=Vector3.new(-dir.Z,0,dir.X)
+  for _,side in ipairs({0,-.8,.8}) do
+   for _,height in ipairs({0,1.3,-1}) do
+    local hit=workspace:Raycast(root.Position+right*side+Vector3.new(0,height,0),dir*3.4,params)
+    if hit and wall(hit.Instance,hit.Normal) then
+     local part=hit.Instance
+     if not b.saved[part] then b.saved[part]={value=part.CanCollide} end
+     part.CanCollide=false
+    end
+   end
+  end
+ end
+ con(RunService.Stepped:Connect(function()
+  local ok=pcall(b.update)
+  if not ok then pcall(b.restore) end
+ end))
+end
 local function updatePlayerEffects()
  local hum=getHum()
  if hum then
@@ -2645,6 +2719,7 @@ stop=function()
  if not active then return end
  active=false
  cameraBob.stop()
+ burrow.restore()
  antiDonat.restore()
  clearVisuals()
  for hum,value in pairs(originalSpeed) do
@@ -2712,4 +2787,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.9 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.12.0 TEST launched; PlaceId:",game.PlaceId)
