@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.3 TEST (AutoDoor approach correction)
+-- NOVA SKINWALKER v0.11.4 TEST (AutoDoor obstructing-leaf reset)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.3 TEST"
+local NOVA_VERSION="v0.11.4 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0113_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0114_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.3",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.4",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1590,7 +1590,31 @@ end)
 -- All three old diagnostic actions are consolidated into a single report.
 local reportBox
 local doorAttempts=0
-local doorInfo={}
+local doorInfo={pending=nil,resets=0,reopened=0}
+function doorInfo.closeAction(p)
+ if not p or not p.Parent or not p.Enabled or not doorInfo.model(p) then return false end
+ local action=p.ActionText:lower():gsub("<[^>]+>",""):match("^%s*(.-)%s*$")
+ local object=p.ObjectText:lower():gsub("<[^>]+>",""):match("^%s*(.-)%s*$")
+ return (action=="close" and object=="door") or action=="close door"
+end
+function doorInfo.blockingLeaf(p,root,hum)
+ local model=doorInfo.model(p)
+ if not model or not doorInfo.approach(p,root,hum) then return false end
+ local leaf=model:FindFirstChild("Leaf")
+ if not leaf or not (leaf:IsA("Model") or leaf:IsA("BasePart")) then return false end
+ local movement=Vector3.new(hum.MoveDirection.X,0,hum.MoveDirection.Z)
+ if movement.Magnitude<.15 then return false end
+ local params=RaycastParams.new()
+ params.FilterType=Enum.RaycastFilterType.Include
+ params.FilterDescendantsInstances={leaf}
+ params.RespectCanCollide=true
+ -- Only reset a door whose physical leaf actually blocks the walking path.
+ -- A fully open door alongside the path should not pass this test.
+ local hit=workspace:Raycast(root.Position,movement.Unit*3.5,params)
+ if not hit or not hit.Instance:IsA("BasePart") or not hit.Instance.CanCollide then return false end
+ local normal=Vector3.new(hit.Normal.X,0,hit.Normal.Z)
+ return normal.Magnitude>.5 and math.abs(normal.Unit:Dot(movement.Unit))>.5
+end
 function doorInfo.model(p)
  local node=p and p.Parent
  while node and node~=workspace do
@@ -1695,6 +1719,7 @@ row("Диагностика",function()
   "\nTop: "..(best and (best.name.." / "..tostring(best.price)) or "no known prices")..
   "\n"..table.concat(named,"\n")..
   "\nDoor prompts: "..doorCount.." | attempts: "..doorAttempts..
+  " | reset: "..doorInfo.resets.." | reopen: "..doorInfo.reopened..
   "\n"..table.concat(doorRows,"\n")..
   "\nSmart Inventory: "..smartInventory.report..
   "\nMascots: "..mascotUI.status..
@@ -2202,29 +2227,74 @@ end
 -- Explicit opening actions only; never close a door or simulate keyboard/touch.
 local doorTimes=setmetatable({},{__mode="k"})
 local function autoDoor()
- if not cfg.autoDoor or type(fireproximityprompt)~="function" then return end
+ if not cfg.autoDoor or type(fireproximityprompt)~="function" then doorInfo.pending=nil return end
  local root=getRoot()
  local hum=getHum()
- if not root or not hum or hum.Health<=0 or hum.MoveDirection.Magnitude<.15 then return end
+ if not root or not hum or hum.Health<=0 then doorInfo.pending=nil return end
  local now=os.clock()
- local best,bestDist=nil,math.huge
+ local pending=doorInfo.pending
+ if pending then
+  -- Wait for the actual server-driven Open prompt. Never blindly double tap.
+  if now>pending.deadline or not pending.model:IsDescendantOf(workspace) then
+   doorInfo.pending=nil
+  else
+   local candidate=pending.prompt
+   if not exactDoorOpen(candidate) then
+    candidate=nil
+    for p in pairs(prompts) do
+     if exactDoorOpen(p) and doorInfo.model(p)==pending.model then candidate=p break end
+    end
+   end
+   if candidate and now-pending.started>=.35 and
+      interactionDistance(candidate,root)<=math.min(candidate.MaxActivationDistance,7) then
+    doorInfo.pending=nil
+    doorTimes[candidate]=now
+    doorTimes[pending.prompt]=now
+    doorTimes[pending.model]=now
+    if pcall(fireproximityprompt,candidate) then
+     doorAttempts=doorAttempts+1
+     doorInfo.reopened=doorInfo.reopened+1
+    end
+   end
+   return
+  end
+ end
+ if hum.MoveDirection.Magnitude<.15 then return end
+ local best,bestDist,bestReset=nil,math.huge,false
  for p in pairs(prompts) do
-  if exactDoorOpen(p) and now-(doorTimes[p] or -100)>3 then
-   local pos=interactionPos(p)
-   if pos then
-    local delta=Vector3.new(pos.X-root.Position.X,0,pos.Z-root.Position.Z)
-    local dist=interactionDistance(p,root)
-    local towardHandle=delta.Magnitude<.5 or hum.MoveDirection:Dot(delta.Unit)>.55
-    local normal=dist<=math.min(p.MaxActivationDistance,6) and towardHandle
-    local throughFrame=not normal and dist<=math.min(p.MaxActivationDistance,7) and doorInfo.approach(p,root,hum)
-    if dist<bestDist and (normal or throughFrame) then
-     best,bestDist=p,dist
+  if p.Parent and p.Enabled and now-(doorTimes[p] or -100)>3 then
+   local opening=exactDoorOpen(p)
+   local closing=not opening and doorInfo.closeAction(p)
+   local model=(opening or closing) and doorInfo.model(p)
+   if (opening or closing) and (not model or now-(doorTimes[model] or -100)>3) then
+    local pos=interactionPos(p)
+    if pos then
+     local delta=Vector3.new(pos.X-root.Position.X,0,pos.Z-root.Position.Z)
+     local dist=interactionDistance(p,root)
+     local towardHandle=delta.Magnitude<.5 or hum.MoveDirection:Dot(delta.Unit)>.55
+     local normal=opening and dist<=math.min(p.MaxActivationDistance,6) and towardHandle
+     local throughFrame=opening and not normal and dist<=math.min(p.MaxActivationDistance,7) and doorInfo.approach(p,root,hum)
+     local reset=closing and dist<=math.min(p.MaxActivationDistance,7) and doorInfo.blockingLeaf(p,root,hum)
+     if dist<bestDist and (normal or throughFrame or reset) then
+      best,bestDist,bestReset=p,dist,reset
+     end
     end
    end
   end
  end
- if best and exactDoorOpen(best) then
+ if not best then return end
+ local model=doorInfo.model(best)
+ if bestReset then
+  if not model or not doorInfo.closeAction(best) or not doorInfo.blockingLeaf(best,root,hum) then return end
+  doorTimes[best]=now doorTimes[model]=now
+  if pcall(fireproximityprompt,best) then
+   doorAttempts=doorAttempts+1
+   doorInfo.resets=doorInfo.resets+1
+   doorInfo.pending={prompt=best,model=model,started=now,deadline=now+3}
+  end
+ elseif exactDoorOpen(best) then
   doorTimes[best]=now
+  if model then doorTimes[model]=now end
   if pcall(fireproximityprompt,best) then doorAttempts=doorAttempts+1 end
  end
 end
@@ -2384,4 +2454,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.3 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.4 TEST launched; PlaceId:",game.PlaceId)
