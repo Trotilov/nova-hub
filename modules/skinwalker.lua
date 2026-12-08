@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.9 TEST (integrated inventory-aware loot advice)
+-- NOVA SKINWALKER v0.11.0 TEST (AntiDonat local visual filter)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.9 TEST"
+local NOVA_VERSION="v0.11.0 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0109_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0110_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.9",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.0",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -775,7 +775,7 @@ obj("UIPadding",{
 },statusLine)
 local lootHud=obj("TextButton",{
  Name="LootScannerRadar",Size=UDim2.fromOffset(192,99),
- Position=UDim2.new(1,-201,0,77),
+ Position=UDim2.new(1,-201,0,122),
  BackgroundColor3=Color3.fromRGB(25,23,29),
  BackgroundTransparency=.16,BorderSizePixel=0,
  Text="",AutoButtonColor=false,Visible=false
@@ -1332,6 +1332,124 @@ modeRow("Fullbright",{
 -- Settings are always accessible via the top tabs; no duplicate home row.
 
 scroll=pages.settings
+-- Local visual filter, strictly reversible. No purchase APIs or game remotes.
+local antiDonat={saved=setmetatable({},{__mode="k"}),report="ожидание"}
+do
+ local a=antiDonat
+ local function norm(value)
+  return tostring(value or ""):lower():gsub("<[^>]+>",""):gsub("[^%w]","")
+ end
+ local function adKey(value)
+  local n=norm(value)
+  if n=="shop" or n=="shopbutton" or n=="openshop" or n=="shopicon" then return "shop" end
+  if n=="jumpscareeveryone" or n=="jumpscareeveryonebutton" or n=="jumpscareall" or n=="jumpscareallbutton" then return "jumpscare" end
+ end
+ local function hide(it,prop,value)
+  if not it or not it.Parent then return end
+  pcall(function()
+   local props=a.saved[it]
+   if not props then props={} a.saved[it]=props end
+   if props[prop]==nil then props[prop]={value=it[prop]} end
+   if it[prop]~=value then it[prop]=value end
+  end)
+ end
+ function a.restore()
+  for it,props in pairs(a.saved) do
+   if it.Parent then
+    for prop,old in pairs(props) do pcall(function()it[prop]=old.value end) end
+   end
+  end
+  table.clear(a.saved)
+  a.report="выкл"
+ end
+ local function buttonFor(it)
+  local node=it
+  while node and node~=playerGui do
+   if node:IsA("LayerCollector") then break end
+   if node:IsA("GuiButton") then return node end
+   node=node.Parent
+  end
+ end
+ function a.ui()
+  if not cfg.antiDonat then a.restore() return end
+  local found={}
+  for _,it in ipairs(playerGui:GetDescendants()) do
+   if it:IsA("GuiObject") and not it:IsDescendantOf(gui) then
+    local isText=it:IsA("TextLabel") or it:IsA("TextButton")
+    local key=adKey(it.Name) or (isText and adKey(it.Text))
+    if key then
+     local button=buttonFor(it)
+     if button then found[button]=key
+     elseif it:IsA("Frame") or it:IsA("ImageLabel") then
+      local size=it.AbsoluteSize
+      local cam=workspace.CurrentCamera
+      if cam and size.X>0 and size.Y>0 and size.X<cam.ViewportSize.X*.48 and size.Y<cam.ViewportSize.Y*.48 then
+       found[it]=key
+      end
+     end
+    end
+   end
+  end
+  local n=0
+  for it in pairs(found) do hide(it,"Visible",false) n=n+1 end
+  a.uiCount=n
+ end
+ local function displayName(value)
+  local n=norm(value)
+  if n=="flamethrower" or n=="flamethrowerdisplay" or n=="flamethrowerstand" or n=="flamethrowerproduct" then return "flame" end
+  if n=="revolver" or n=="revolverdisplay" or n=="revolverstand" or n=="revolverproduct" then return "revolver" end
+ end
+ function a.world(nodes)
+  if not cfg.antiDonat then return end
+  local n,models=0,{}
+  for _,it in ipairs(nodes) do
+   if it:IsA("BillboardGui") or it:IsA("SurfaceGui") then
+    local title,cta=nil,nil
+    for _,label in ipairs(it:GetDescendants()) do
+     if label:IsA("TextLabel") or label:IsA("TextButton") then
+      title=displayName(label.Text) or title
+      local t=norm(label.Text)
+      if t=="burnthemonster" then cta="flame" end
+      if t=="stunthemonster" then cta="revolver" end
+     end
+    end
+    if title and title==cta then
+     hide(it,"Enabled",false) n=n+1
+     local node=it.Adornee or it.Parent
+     -- Only hide the display model if its own name also identifies the advert.
+     for i=1,5 do
+      if not node or node==workspace or node:IsA("Tool") then break end
+      if node:IsA("Model") and displayName(node.Name)==title and not node:FindFirstChildOfClass("Humanoid") then
+       local p=partOf(node)
+       if p and (hasLiftAncestor(node) or liftZoneInside(p.Position,0)) then models[node]=true end
+       break
+      end
+      node=node.Parent
+     end
+    end
+   end
+  end
+  local m=0
+  for model in pairs(models) do
+   local safe=true
+   for _,it in ipairs(model:GetDescendants()) do
+    if it:IsA("Tool") or it:IsA("Humanoid") or (it:IsA("BasePart") and not it.Anchored) then safe=false break end
+   end
+   if safe then
+    for _,it in ipairs(model:GetDescendants()) do
+     if it:IsA("BasePart") then hide(it,"LocalTransparencyModifier",1)
+     elseif it:IsA("Decal") or it:IsA("Texture") then hide(it,"Transparency",1)
+     elseif it:IsA("BillboardGui") or it:IsA("SurfaceGui") then hide(it,"Enabled",false)
+     end
+    end
+    m=m+1
+   end
+  end
+  a.worldCount=n a.modelCount=m
+  a.report="UI "..tostring(a.uiCount or 0).." | signs "..n.." | models "..m
+ end
+end
+toggle("AntiDonat / скрыть рекламу","antiDonat")
 local mascotToggle
 local function drawMascotToggle()
  mascotToggle.Text="  Маскоты: "..(cfg.mascots and "Вкл" or "Выкл")
@@ -1419,6 +1537,7 @@ row("Диагностика",function()
  end
  local best=lastBestLoot
  local report="NOVA "..NOVA_VERSION..
+  "\nAntiDonat: "..antiDonat.report..
   "\nPlaceId: "..tostring(game.PlaceId)..
   "\nNPC: "..(#models>0 and table.concat(models,", ") or "none")..
   "\nPrompts: "..ps.." | Click: "..clicks..
@@ -1645,7 +1764,7 @@ do
  local h=threatHud
  h.frame=obj("Frame",{
   Name="NOVA_ThreatWarning",Visible=false,Active=false,ZIndex=4,
-  AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-9,0,182),
+  AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-9,0,227),
   Size=UDim2.fromOffset(192,61),BackgroundColor3=Color3.fromRGB(34,20,29),
   BackgroundTransparency=.10,BorderSizePixel=0
  },gui)
@@ -1684,7 +1803,7 @@ do
   h.name=visible and best.model.Name or ""
   h.target=visible and best.model or nil
   h.frame.Visible=visible
-  h.frame.Position=UDim2.new(1,-9,0,cfg.lootGuide and 182 or 77)
+  h.frame.Position=UDim2.new(1,-9,0,cfg.lootGuide and 227 or 122)
   if not visible then return end
   local arrow=radarDirection(best.part.Position)
   local directions={["↑"]="ВПЕРЕДИ",["↗"]="СПЕРЕДИ СПРАВА",["→"]="СПРАВА",
@@ -1712,6 +1831,7 @@ local function scan()
  -- Pickable objects can use prompts, click detectors, tags or Tool metadata.
  -- Uncertain click objects are visual hints only, NEVER autoclicked.
  scanLiftZones(models)
+ antiDonat.world(models)
  local pickupCandidates={}
  local seenTargets={}
  local function offer(source,part,name,priceNode,position,verified)
@@ -2052,6 +2172,7 @@ end
 stop=function()
  if not active then return end
  active=false
+ antiDonat.restore()
  clearVisuals()
  for hum,value in pairs(originalSpeed) do
   if hum and hum.Parent then pcall(function()hum.WalkSpeed=value end) end
@@ -2086,6 +2207,7 @@ task.spawn(function()
    autoDoor()
    if now-lastHud>1.5 then
     lastHud=now
+    antiDonat.ui()
     readGameHud()
     mascotUI.draw()
    end
@@ -2115,4 +2237,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.9 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.0 TEST launched; PlaceId:",game.PlaceId)
