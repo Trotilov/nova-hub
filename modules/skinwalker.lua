@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.12.2 TEST (separate pursuit camera shake filter)
+-- NOVA SKINWALKER v0.12.3 TEST (single-item AutoBring trial; noclip removed)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.12.2 TEST"
+local NOVA_VERSION="v0.12.3 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,noCameraShake=true,lootArrow=true,valuableOnly=false,noClip=false
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,noCameraShake=true,lootArrow=true,valuableOnly=false,bringMode="off"
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0122_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0123_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.2",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.3",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1417,9 +1417,10 @@ modeRow("Скорость",{
  {label="28",flags={speed=true,speedValue=28}},
  {label="32",flags={speed=true,speedValue=32}}
 })
-modeRow("NoClip / норки",{
- {label="Выкл",off=true,flags={noClip=false}},
- {label="Тест",warning=true,flags={noClip=true}}
+modeRow("AutoBring",{
+ {label="Выкл",off=true,flags={bringMode="off"}},
+ {label="К игроку",warning=true,flags={bringMode="player"}},
+ {label="В лифт",warning=true,flags={bringMode="lift"}}
 })
 modeRow("AutoDoor",{
  {label="Выкл",off=true,flags={autoDoor=false}},
@@ -2307,7 +2308,7 @@ local function scan()
   seenTargets[target]=entry
   pickupCandidates[#pickupCandidates+1]=entry
  end
- if cfg.loot or cfg.topLoot or cfg.lootGuide then
+ if cfg.loot or cfg.topLoot or cfg.lootGuide or cfg.bringMode~="off" then
   for p in pairs(prompts) do
    if p.Parent and isLootPrompt(p) then
     local part=interactionPart(p)
@@ -2641,134 +2642,107 @@ local originalLighting={
 }
 local wasBright=false
 local originalSpeed=setmetatable({},{__mode="k"})
--- Experimental wall-only noclip: never disable the character's floor collision.
--- Only change nearby, vertical, thin, anchored wall geometry locally.
-local burrow={saved={},character=nil,lastSafe=nil,lastSafeAt=0}
+-- Single-item local physics trial. No ownership changes, remotes or forced pickups.
+local bring={mode="off",armedAt=0,done=false,pending=nil}
 do
- local b=burrow
- local function restore(part)
-  local old=b.saved[part]
-  b.saved[part]=nil
-  if old and part.Parent then pcall(function()part.CanCollide=old.value end) end
+ local t=bring
+ local function movable(entry,root)
+  if not entry.verified or not entry.price or not entry.part or not entry.part.Parent
+     or not isWorldLoot(entry.part) then return end
+  if entry.source and entry.source:IsA("ProximityPrompt") and not isLootPrompt(entry.source) then return end
+  local part=entry.part.AssemblyRootPart
+  if not part or part.Anchored or not isWorldLoot(part) then return end
+  local tool=entry.part:FindFirstAncestorOfClass("Tool")
+  local scope=tool or entry.target
+  if not scope or not scope:IsDescendantOf(workspace) then return end
+  if part~=scope and not part:IsDescendantOf(scope) then return end
+  if hasLiftAncestor(part) or liftZoneInside(part.Position,1) then return end
+  if math.abs(part.Position.Y-root.Position.Y)>12 or (part.Position-root.Position).Magnitude>cfg.range then return end
+  for _,linked in ipairs(part:GetConnectedParts(true)) do
+   if linked.Anchored or (linked~=scope and not linked:IsDescendantOf(scope)) then return end
+  end
+  return part
  end
- function b.restore()
-  for part in pairs(b.saved) do restore(part) end
-  b.character=nil b.lastSafe=nil b.lastSafeAt=0
- end
- local function nearPart(part,position,margin)
-  local p=part.CFrame:PointToObjectSpace(position)
-  local h=part.Size*.5
-  return math.abs(p.X)<=h.X+margin and math.abs(p.Y)<=h.Y+margin and math.abs(p.Z)<=h.Z+margin
- end
- local function wall(part,normal)
-  if not part:IsA("BasePart") or not part.Anchored or not part.CanCollide then return false end
-  if math.abs(normal.Y)>.18 then return false end
-  local ch=part:FindFirstAncestorOfClass("Model")
-  if ch and ch:FindFirstChildOfClass("Humanoid") then return false end
-  if part:FindFirstAncestorOfClass("Tool") or hasLiftAncestor(part) then return false end
-  local cf,size=part.CFrame,part.Size
-  -- A vertical face must belong to a thin vertical slab, not a floor edge.
-  local vertical=math.abs(cf.UpVector.Y)>.95
-  if not vertical or size.Y<4 or math.min(size.X,size.Z)>3 then return false end
-  local name=part.Name:lower()
-  if hasAny(name,{"floor","ceiling","stairs","platform","ground","terrain","elevator","lift"}) then return false end
-  return true
- end
- local function support(char,root,hum,position,extra)
-  local ignore={char}
-  for part in pairs(b.saved) do ignore[#ignore+1]=part end
-  if extra then ignore[#ignore+1]=extra end
+ local function destination(mode,root,char)
   local params=RaycastParams.new()
-  params.FilterType=Enum.RaycastFilterType.Exclude
-  params.FilterDescendantsInstances=ignore
   params.RespectCanCollide=true
-  local footY=root.Position.Y-root.Size.Y*.5-hum.HipHeight
-  local origin=Vector3.new(position.X,footY+1.25,position.Z)
-  local hit=workspace:Raycast(origin,Vector3.new(0,-3.2,0),params)
-  if hit and hit.Normal.Y>=.75 and math.abs(hit.Position.Y-footY)<=1.4 then return hit end
- end
- local function exitDistance(part,root,dir)
-  local pos=part.CFrame:PointToObjectSpace(root.Position)
-  local d=part.CFrame:VectorToObjectSpace(dir)
-  local h=part.Size*.5
-  -- Travel through the thin axis, not along the length of a wall.
-  local v,x,half
-  if part.Size.X<=part.Size.Z then v,x,half=d.X,pos.X,h.X
-  else v,x,half=d.Z,pos.Z,h.Z end
-  if math.abs(v)<.45 then return nil end
-  local exit=((v>0 and half or -half)-x)/v
-  if exit<0 or exit>8 then return nil end
-  return exit+1.6
- end
- local function safeExit(part,char,root,hum,dir,right)
-  local dist=exitDistance(part,root,dir)
-  if not dist then return false end
-  local pos=root.Position+dir*dist
-  for _,side in ipairs({0,-.7,.7}) do
-   if not support(char,root,hum,pos+right*side,part) then return false end
-  end
-  return true
- end
- function b.update()
-  local char,root,hum=getChar(),getRoot(),getHum()
-  if not active or not cfg.noClip or not char or not root or not hum or hum.Health<=0 then b.restore() return end
-  if b.character~=char then b.restore() b.character=char end
-  for part,old in pairs(b.saved) do
-   if not part.Parent or not nearPart(part,root.Position,3.2) then restore(part)
-   elseif part.CanCollide then part.CanCollide=false end
-  end
-  local grounded=support(char,root,hum,root.Position)
-  if grounded and hum.FloorMaterial~=Enum.Material.Air and not next(b.saved) then
-   b.lastSafe=root.CFrame b.lastSafeAt=os.clock()
-  end
-  if not grounded then
-   if next(b.saved) then
-    -- Emergency rollback only to a recently observed, nearby grounded position.
-    local safe=b.lastSafe
-    local canReturn=safe and os.clock()-b.lastSafeAt<4 and
-     (safe.Position-root.Position).Magnitude<10 and root.AssemblyLinearVelocity.Y<0
-    if canReturn then
-     local params=RaycastParams.new()
-     params.FilterType=Enum.RaycastFilterType.Exclude
-     params.FilterDescendantsInstances={char}
-     params.RespectCanCollide=true
-     local hit=workspace:Raycast(safe.Position,Vector3.new(0,-(root.Size.Y*.5+hum.HipHeight+1.5),0),params)
-     canReturn=hit and hit.Normal.Y>=.75
-    end
-    b.restore()
-    cfg.noClip=false redrawToggles()
-    if canReturn then
-     root.CFrame=safe root.AssemblyLinearVelocity=Vector3.zero
-    end
-    setStatus("Норки: нет опоры, отключено",5)
+  local pos
+  if mode=="player" then
+   pos=root.Position+root.CFrame.LookVector*4
+   params.FilterType=Enum.RaycastFilterType.Exclude
+   params.FilterDescendantsInstances={char}
+  else
+   local map=workspace:FindFirstChild("Map")
+   local lift=map and map:FindFirstChild("Lift")
+   if not lift then return end
+   if manualLiftCenter and liftZoneInside(manualLiftCenter,0) then pos=manualLiftCenter
+   elseif lift:IsA("Model") then pos=lift:GetPivot().Position
+   elseif lift:IsA("BasePart") then pos=lift.Position
+   else
+    local floor=lift:FindFirstChild("Floor") or lift:FindFirstChild("ElevatorFloor")
+    if floor and floor:IsA("BasePart") then pos=floor.Position end
    end
+   if not pos or math.abs(pos.Y-root.Position.Y)>20 then return end
+   params.FilterType=Enum.RaycastFilterType.Include
+   params.FilterDescendantsInstances={lift}
+  end
+  local hit=workspace:Raycast(Vector3.new(pos.X,root.Position.Y+1,pos.Z),Vector3.new(0,-12,0),params)
+  if not hit or hit.Normal.Y<.75 then return end
+  if mode=="lift" and not liftZoneInside(hit.Position,0) then return end
+  return hit.Position
+ end
+ function t.update()
+  local mode=cfg.bringMode
+  local now=os.clock()
+  if mode~=t.mode then
+   t.mode=mode t.armedAt=now t.done=false t.pending=nil
+  end
+  if mode=="off" then return end
+  if t.pending then
+   local p=t.pending
+   if now-p.at<1.6 then return end
+   t.pending=nil
+   if p.part.Parent and isWorldLoot(p.part) and (p.part.Position-p.goal).Magnitude<=5 then
+    setStatus("AutoBring: предмет остался рядом. Проверь квоту / подбор.",10)
+   else
+    setStatus("AutoBring: перемещение не подтверждено сервером.",10)
+   end
+   cfg.bringMode="off" redrawToggles()
    return
   end
-  if hum.FloorMaterial==Enum.Material.Air and not next(b.saved) then return end
-  local move=hum.MoveDirection
-  local dir=Vector3.new(move.X,0,move.Z)
-  if dir.Magnitude<.1 then return end
-  dir=dir.Unit
-  local params=RaycastParams.new()
-  params.FilterType=Enum.RaycastFilterType.Exclude
-  params.FilterDescendantsInstances={char}
-  params.RespectCanCollide=true
-  local right=Vector3.new(-dir.Z,0,dir.X)
-  for _,side in ipairs({0,-.8,.8}) do
-   for _,height in ipairs({0,1.3,-1}) do
-    local hit=workspace:Raycast(root.Position+right*side+Vector3.new(0,height,0),dir*3.4,params)
-    if hit and wall(hit.Instance,hit.Normal) and safeExit(hit.Instance,char,root,hum,dir,right) then
-     local part=hit.Instance
-     if not b.saved[part] then b.saved[part]={value=part.CanCollide} end
-     part.CanCollide=false
-    end
-   end
+  if t.done or now-t.armedAt<1.2 or os.clock()-lootRadarUpdated>5 then return end
+  local root,char,hum=getRoot(),getChar(),getHum()
+  if not root or not char or not hum or hum.Health<=0 then return end
+  local goal=destination(mode,root,char)
+  if not goal then
+   t.done=true cfg.bringMode="off" redrawToggles()
+   setStatus("AutoBring: безопасная точка не найдена.",8)
+   return
   end
+  local best,bestPart=nil,nil
+  for _,entry in ipairs(latestLootCandidates) do
+   local part=movable(entry,root)
+   if part and (not best or entry.price>best.price) then best,bestPart=entry,part end
+  end
+  t.done=true
+  if not bestPart then
+   cfg.bringMode="off" redrawToggles()
+   setStatus("AutoBring: нет подходящего подвижного лута.",8)
+   return
+  end
+  local h=math.max(1.5,bestPart.Size.Magnitude*.5+.4)
+  goal=goal+Vector3.new(0,h,0)
+  local ok=pcall(function()
+   bestPart.CFrame=CFrame.new(goal)*bestPart.CFrame.Rotation
+  end)
+  if not ok then
+   cfg.bringMode="off" redrawToggles()
+   setStatus("AutoBring: перемещение недоступно.",8)
+   return
+  end
+  t.pending={part=bestPart,goal=goal,at=now}
+  setStatus("AutoBring: тест "..tostring(best.name),5)
  end
- con(RunService.Stepped:Connect(function()
-  local ok=pcall(b.update)
-  if not ok then pcall(b.restore) end
- end))
 end
 local function updatePlayerEffects()
  local hum=getHum()
@@ -2800,7 +2774,6 @@ stop=function()
  if not active then return end
  active=false
  cameraBob.stop()
- burrow.restore()
  antiDonat.restore()
  clearVisuals()
  for hum,value in pairs(originalSpeed) do
@@ -2835,6 +2808,7 @@ task.spawn(function()
     autoCollect()
    end
    autoDoor()
+   bring.update()
    antiDonat.enforce()
    if now-lastHud>1.5 then
     lastHud=now
@@ -2868,4 +2842,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.12.2 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.12.3 TEST launched; PlaceId:",game.PlaceId)
