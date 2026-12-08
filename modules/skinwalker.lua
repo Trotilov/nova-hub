@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.8 TEST (integrated inventory-aware loot advice)
+-- NOVA SKINWALKER v0.10.9 TEST (integrated inventory-aware loot advice)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.8 TEST"
+local NOVA_VERSION="v0.10.9 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0108_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0109_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.8",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.9",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -830,7 +830,8 @@ function smartInventory.read()
     items[#items+1]={name=item.Name,price=amount}
     if amount then
      priced=priced+1 total=total+amount
-     if not cheapest or amount<cheapest.price then cheapest={name=item.Name,price=amount} end
+     local protected=hasAny(item.Name:lower(),{"medkit","med kit","first aid","bandage","flashlight","lantern","radio","аптеч","бинт","фонар"})
+     if not protected and (not cheapest or amount<cheapest.price) then cheapest={name=item.Name,price=amount} end
     end
    end
   end
@@ -851,28 +852,35 @@ function smartInventory.read()
  end
  if #names>0 then smartInventory.report=smartInventory.report.." | "..table.concat(names,", ") end
  return {used=hudFresh and used or nil,capacity=hudFresh and cap or nil,
-  cheapest=cheapest,total=total,complete=complete}
+  cheapest=cheapest,total=total,complete=complete,count=#items,priced=priced,
+  readable=backpack~=nil and char~=nil}
 end
 function smartInventory.update(target)
  local info=smartInventory.read()
  local label=smartInventory.advice
  label.TextColor3=Color3.fromRGB(208,191,211)
- if not info.used or not info.capacity then
+ if not info.readable then
   label.Text="Рюкзак: данные недоступны"
   return
  end
- local bag="Рюкзак: "..info.used.."/"..info.capacity
- if info.used<info.capacity then
+ local known=info.priced==info.count
+ local bag="Вещей: "..info.count.." • "..(known and "$" or "от $")..shortMoney(info.total)
+ local capacityKnown=info.used~=nil and info.capacity~=nil
+ if capacityKnown and info.used<info.capacity then
   label.Text=bag.." • есть место"
   return
  end
- if not info.complete or not info.cheapest then
-  label.Text=bag.." • цены вещей не подтверждены"
+ if not known or (capacityKnown and not info.complete) then
+  label.Text=bag.."\nНе все цены подтверждены"
+  return
+ end
+ if not info.cheapest then
+  label.Text=bag
   return
  end
  if not target or not target.verified or not target.price or not target.part
     or not target.part.Parent or not isWorldLoot(target.part) then
-  label.Text=bag.." • нет проверенной замены"
+  label.Text=bag
   return
  end
  local gain=target.price-info.cheapest.price
@@ -881,7 +889,11 @@ function smartInventory.update(target)
   return
  end
  label.TextColor3=Color3.fromRGB(137,237,182)
- label.Text="Замени "..info.cheapest.name.." ($"..shortMoney(info.cheapest.price)..") • +$"..shortMoney(gain)
+ if capacityKnown then
+  label.Text="Замени "..info.cheapest.name.." ($"..shortMoney(info.cheapest.price)..") • +$"..shortMoney(gain)
+ else
+  label.Text="Если рюкзак полон: "..info.cheapest.name.."\nЗамена даст +$"..shortMoney(gain)
+ end
 end
 con(lootHud.MouseButton1Click:Connect(function()
  cfg.guideMode=cfg.guideMode=="price" and "near" or "price"
@@ -2103,4 +2115,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.8 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.9 TEST launched; PlaceId:",game.PlaceId)
