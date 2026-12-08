@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.3 TEST (original full-color NOVA skin atlas; UI-only)
+-- NOVA SKINWALKER v0.10.4 TEST (atlas layout and persistent mascots; UI-only)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.3 TEST"
+local NOVA_VERSION="v0.10.4 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0103_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0104_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -449,8 +449,8 @@ local art={uri=nil,loading=false,status="ожидание",widgets={},keys=setme
  rects={
  nova_idle={0,0,198,168},nova_alert={212,0,184,167},
  lir_idle={0,180,188,165},lir_happy={212,180,200,168},
- hero={420,0,359,232},panel={790,0,198,249},row={420,240,300,68},
- chip={735,310,158,56},nav={420,315,161,68},logo={0,360,190,128},
+ hero={440,58,317,143},panel={800,10,177,229},row={432,251,276,44},
+ chip={746,321,135,34},nav={432,325,137,31},logo={0,360,190,128},
  nova_tag={210,360,129,54},lir_tag={350,360,125,54},
  stripe={490,390,148,36},paw={660,390,47,50},cheese={720,390,72,68},
  cat_icon={810,390,61,44},mouse_icon={880,390,61,42},
@@ -473,9 +473,13 @@ function art.bind(o,key)
 end
 function art.paint(parent,key,props)
  local p={Name="NOVA_art_"..key,BackgroundTransparency=1,BorderSizePixel=0,
-  Active=false,Image="",Size=UDim2.fromScale(1,1),ZIndex=1,ScaleType=Enum.ScaleType.Stretch}
+  Active=false,Image="",Size=UDim2.fromScale(1,1),ZIndex=1,ScaleType=Enum.ScaleType.Fit}
+ local surface=key=="panel" or key=="row" or key=="chip" or key=="nav" or key=="hero"
+ if surface then p.ScaleType=Enum.ScaleType.Crop end
  for k,v in pairs(props or {}) do p[k]=v end
- return art.bind(obj("ImageLabel",p,parent),key)
+ local image=art.bind(obj("ImageLabel",p,parent),key)
+ if surface then corner(image,key=="panel" and 12 or 6) end
+ return image
 end
 function art.textMirror(button,props)
  local p={BackgroundTransparency=1,Active=false,Size=UDim2.fromScale(1,1),ZIndex=3,
@@ -528,7 +532,7 @@ function art.load(force)
 end
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
  workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
-local panelH=424
+local panelH=458
 local panelW=326
 local panelScale=math.min(1,math.max(.55,(H-24)/panelH),math.max(.55,(W-24)/panelW))
 local panel=obj("Frame",{
@@ -538,7 +542,7 @@ local panel=obj("Frame",{
 },gui)
 corner(panel,12)
 obj("UIScale",{Scale=panelScale},panel)
-art.paint(panel,"panel",{ImageTransparency=.08})
+art.paint(panel,"panel",{ImageTransparency=.10})
 obj("UIStroke",{
  Color=Color3.fromRGB(248,52,102),Thickness=1.5,Transparency=.06
 },panel)
@@ -554,7 +558,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.3",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.4",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -685,7 +689,7 @@ art.paint(backButton,"nav")
 art.textMirror(backButton)
 local pageHost=obj("Frame",{
  ZIndex=2,BackgroundTransparency=1,ClipsDescendants=true,
- Position=UDim2.fromOffset(8,63),Size=UDim2.new(1,-16,1,-101)
+ Position=UDim2.fromOffset(8,66),Size=UDim2.new(1,-16,1,cfg.mascots and -208 or -104)
 },panel)
 local function makePage(name)
  local sc=obj("ScrollingFrame",{
@@ -731,7 +735,7 @@ local function showPage(name)
   b.Visible=name~="advanced"
   b.BackgroundColor3=key==name and Color3.fromRGB(168,25,69) or Color3.fromRGB(35,18,29)
   b.TextColor3=key==name and Color3.fromRGB(255,250,252) or Color3.fromRGB(217,201,211)
-  if art.nav[key] then art.nav[key].ImageTransparency=key==name and .5 or 0 end
+  if art.nav[key] then art.nav[key].ImageTransparency=key==name and .78 or .20 end
  end
  pages[name].CanvasPosition=Vector2.new(0,0)
  redrawToggles()
@@ -742,12 +746,12 @@ do
  for i,entry in ipairs(tabs) do
   local key=entry[1]
   local b=obj("TextButton",{ZIndex=2,Position=UDim2.new((i-1)/3,8-(i-1)*5,0,36),
-   Size=UDim2.new(1/3,-7,0,24),BackgroundColor3=Color3.fromRGB(35,25,34),
+   Size=UDim2.new(1/3,-7,0,27),BackgroundColor3=Color3.fromRGB(35,25,34),
    BorderSizePixel=0,Text=entry[2],TextColor3=Color3.fromRGB(190,170,182),
    Font=Enum.Font.GothamBold,TextSize=10},panel)
   corner(b,6)
   art.nav[key]=art.paint(b,"nav")
-  art.paint(b,key,{Position=UDim2.fromOffset(5,4),Size=UDim2.fromOffset(18,16),ZIndex=2,ScaleType=Enum.ScaleType.Fit})
+  art.paint(b,key,{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(18,14),ZIndex=2,ScaleType=Enum.ScaleType.Fit})
   art.textMirror(b,{Position=UDim2.fromOffset(22,0),Size=UDim2.new(1,-25,1,0)})
   obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(170,46,87),Thickness=1,Transparency=.5},b)
   tabButtons[key]=b
@@ -860,7 +864,7 @@ local function row(label,click)
  order=order+1
  local b=obj("TextButton",{
   LayoutOrder=order,BackgroundColor3=Color3.fromRGB(28,18,27),
-  BorderSizePixel=0,Size=UDim2.new(1,-2,0,27),
+  BorderSizePixel=0,Size=UDim2.new(1,-2,0,30),
   Text="  "..label,TextSize=11,
   TextColor3=Color3.fromRGB(247,238,244),
   Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
@@ -923,7 +927,7 @@ local function modeRow(label,states)
   chip.BackgroundColor3=state and state.off and Color3.fromRGB(48,38,47)
    or state and state.warning and Color3.fromRGB(91,48,37)
    or Color3.fromRGB(148,24,65)
-  chipArt.ImageTransparency=state and state.off and .1 or .58
+  chipArt.ImageTransparency=state and state.off and .35 or .82
  end
  b=row("",function()
   local index=current()
@@ -933,13 +937,13 @@ local function modeRow(label,states)
  end)
  b.Text=""
  local iconKey=({["Детектор угроз"]="threat",["Сканер лута"]="loot",["Автосбор"]="collect",["Скорость"]="speed",["AutoDoor"]="door",["Fullbright"]="light"})[label]
- if iconKey then art.paint(b,iconKey,{Position=UDim2.fromOffset(7,3),Size=UDim2.fromOffset(27,21),ZIndex=2,ScaleType=Enum.ScaleType.Fit}) end
+ if iconKey then art.paint(b,iconKey,{Position=UDim2.fromOffset(7,5),Size=UDim2.fromOffset(27,18),ZIndex=2,ScaleType=Enum.ScaleType.Fit}) end
  obj("TextLabel",{ZIndex=3,BackgroundTransparency=1,Position=UDim2.fromOffset(38,0),
   Size=UDim2.new(1,-149,1,0),Text=label,Font=Enum.Font.GothamMedium,TextSize=11,
   TextColor3=Color3.fromRGB(240,235,240),TextXAlignment=Enum.TextXAlignment.Left,
   TextTruncate=Enum.TextTruncate.AtEnd},b)
  chip=obj("TextLabel",{ZIndex=3,BackgroundColor3=Color3.fromRGB(73,31,45),BorderSizePixel=0,
-  Position=UDim2.new(1,-103,0,3),Size=UDim2.fromOffset(96,21),
+  Position=UDim2.new(1,-103,0,4),Size=UDim2.fromOffset(96,22),
   Font=Enum.Font.GothamBold,TextSize=10,Text=""},b)
  corner(chip,6)
  chipArt=art.paint(chip,"chip")
@@ -955,23 +959,25 @@ scroll=pages.home
 local mascotUI={status="не загружены",ready=false,loading=false,alert=false,happy=false,tapUntil=0,novaTap=0,lirTap=0}
 do
  local m=mascotUI
- m.card=obj("Frame",{Name="Mascots",LayoutOrder=-20,Visible=cfg.mascots,
-  Size=UDim2.new(1,-2,0,90),BackgroundColor3=Color3.fromRGB(25,16,24),BorderSizePixel=0},scroll)
+ m.card=obj("Frame",{Name="Mascots",Visible=cfg.mascots,ZIndex=2,
+  Position=UDim2.new(0,8,1,-138),Size=UDim2.new(1,-16,0,100),
+  BackgroundColor3=Color3.fromRGB(25,16,24),BorderSizePixel=0,ClipsDescendants=true},panel)
  corner(m.card,8)
- art.paint(m.card,"hero")
+ art.paint(m.card,"hero",{ImageTransparency=.28})
+ obj("UIStroke",{Color=Color3.fromRGB(183,54,94),Thickness=1,Transparency=.32},m.card)
  art.paint(m.card,"paw",{Position=UDim2.fromOffset(12,48),Size=UDim2.fromOffset(17,18),ImageTransparency=.30})
  art.paint(m.card,"cheese",{Position=UDim2.new(1,-29,0,48),Size=UDim2.fromOffset(18,17)})
  local function makeMascot(name,index,color,key,tagKey)
   local holder=obj("Frame",{ZIndex=2,Size=UDim2.new(.5,-3,1,0),Position=UDim2.new(index*.5,2,0,0),
    BackgroundTransparency=1},m.card)
   local pic=art.bind(obj("ImageButton",{Name=name,BackgroundTransparency=1,AutoButtonColor=false,
-   ZIndex=2,Size=UDim2.fromOffset(111,87),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,-1),
-   Image="",ScaleType=Enum.ScaleType.Fit},holder),key)
+   ZIndex=2,Size=UDim2.fromOffset(90,74),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,2),
+   Image="",ScaleType=Enum.ScaleType.Stretch},holder),key)
   local tag=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(48,17,32),BackgroundTransparency=.3,BorderSizePixel=0,
-   AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,69),Size=UDim2.fromOffset(85,20),ZIndex=3,
+   AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,76),Size=UDim2.fromOffset(58,23),ZIndex=3,
    Text=name,Font=Enum.Font.GothamMedium,TextSize=10,TextColor3=color},holder)
   corner(tag,5)
-  local tagArt=art.paint(tag,tagKey,{ZIndex=2,ScaleType=Enum.ScaleType.Stretch})
+  local tagArt=art.paint(tag,tagKey,{ZIndex=2,ScaleType=Enum.ScaleType.Fit})
   local fallback=obj("TextLabel",{BackgroundTransparency=1,Size=UDim2.new(1,-8,0,60),
    Position=UDim2.fromOffset(4,3),Text="Загрузка спрайта",TextWrapped=true,ZIndex=3,
    Font=Enum.Font.Gotham,TextSize=10,TextColor3=Color3.fromRGB(180,153,167)},holder)
@@ -982,13 +988,20 @@ do
  m.lir,m.lirTag,m.lirFallback,m.lirTagArt=makeMascot("Лир",1,Color3.fromRGB(245,219,192),"lir_idle","lir_tag")
  function m.draw()
   m.card.Visible=cfg.mascots
+  pageHost.Size=UDim2.new(1,-16,1,cfg.mascots and -208 or -104)
   m.loading=art.loading
   m.ready=art.uri~=nil
   m.status=art.status
   if not cfg.mascots then return end
   local tapped=os.clock()<m.tapUntil
-  art.select(m.nova,(m.alert or (tapped and m.novaTap>0)) and "nova_alert" or "nova_idle")
-  art.select(m.lir,(m.happy or (tapped and m.lirTap>0)) and "lir_happy" or "lir_idle")
+  local novaKey=(m.alert or (tapped and m.novaTap>0)) and "nova_alert" or "nova_idle"
+  local lirKey=(m.happy or (tapped and m.lirTap>0)) and "lir_happy" or "lir_idle"
+  for _,entry in ipairs({{m.nova,novaKey},{m.lir,lirKey}}) do
+   local pic,key=entry[1],entry[2]
+   local rect=art.rects[key]
+   pic.Size=UDim2.fromOffset(74*rect[3]/rect[4],74)
+   art.select(pic,key)
+  end
   m.novaTag.Text=m.alert and "NPC рядом" or "Нова"
   m.lirTag.Text=m.happy and "Лир / ура!" or "Лир"
   local novaLoaded=m.ready and m.nova.IsLoaded
@@ -1868,4 +1881,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.3 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.4 TEST launched; PlaceId:",game.PlaceId)
