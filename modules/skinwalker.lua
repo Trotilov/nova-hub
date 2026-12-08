@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.11.7 TEST (large loot compass arrow)
+-- NOVA SKINWALKER v0.11.8 TEST (Loot ESP price markers)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.11.7 TEST"
+local NOVA_VERSION="v0.11.8 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,lootArrow=true
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,lootArrow=true,valuableOnly=false
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -63,7 +63,7 @@ local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
 local colors={
  suspect=Color3.fromRGB(255,87,108),
  unknown=Color3.fromRGB(237,153,95),
- loot=Color3.fromRGB(255,225,0),
+ loot=Color3.fromRGB(89,220,255),
  top=Color3.fromRGB(235,75,255),
  unverified=Color3.fromRGB(175,160,169),
  elevator=Color3.fromRGB(117,204,255),
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0117_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0118_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.7",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.11.8",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -2008,6 +2008,7 @@ toggle("ESP монстров","monster")
 toggle("Плашка угрозы (35 studs)","nearby")
 section("СКАНЕР")
 toggle("ESP лута","loot")
+toggle("Только ценный лут ($80+)","valuableOnly")
 toggle("Самый дорогой предмет","topLoot")
 toggle("Мини-радар","lootGuide")
 section("АВТОСБОР")
@@ -2071,28 +2072,63 @@ local function clearVisuals()
  labelsShown=0
  table.clear(visualPositions)
 end
-local function mark(target,part,label,color,kind)
- -- No black label rectangles. High-visibility fill on loot only.
+function lootArrow.priceColor(price)
+ if not price then return colors.unverified end
+ if price>=200 then return Color3.fromRGB(255,106,223) end
+ if price>=100 then return Color3.fromRGB(183,125,255) end
+ if price>=40 then return Color3.fromRGB(107,244,167) end
+ if price>=20 then return colors.loot end
+ return Color3.fromRGB(231,235,247)
+end
+function lootArrow.priceMarker(part,entry,color,top)
+ local b=obj("BillboardGui",{
+  Name="NOVA_LootPrice",Adornee=part,AlwaysOnTop=true,LightInfluence=0,
+  MaxDistance=top and math.max(500,entry.dist+30) or cfg.range+12,
+  Size=UDim2.fromOffset(top and 91 or 72,top and 32 or 25),
+  StudsOffsetWorldSpace=Vector3.new(0,math.min(4,math.max(1.25,part.Size.Y*.5+.7)),0),
+  ZIndexBehavior=Enum.ZIndexBehavior.Sibling,Active=false
+ },gui)
+ visuals[#visuals+1]=b
+ local bg=obj("Frame",{
+  Size=UDim2.fromScale(1,1),BorderSizePixel=0,
+  BackgroundColor3=Color3.fromRGB(19,15,27),BackgroundTransparency=.10
+ },b)
+ corner(bg,5)
+ obj("UIStroke",{Color=color,Thickness=top and 2 or 1.4,Transparency=.08},bg)
+ obj("TextLabel",{
+  BackgroundTransparency=1,Size=UDim2.new(1,-6,1,0),Position=UDim2.fromOffset(3,0),
+  Text=(top and "★ " or "◆ ")..(entry.price and ("$"..shortMoney(entry.price)) or "?"),
+  Font=Enum.Font.GothamBold,TextSize=top and 16 or 13,
+  TextColor3=color,TextStrokeColor3=Color3.fromRGB(12,9,18),TextStrokeTransparency=.35,
+  TextTruncate=Enum.TextTruncate.AtEnd
+ },bg)
+end
+local function mark(target,part,label,color,kind,entry)
+ -- Keep the original highlight budget; extra loot uses pixel-sized price markers.
  if not part or not part.Parent then return false end
  kind=kind or "npc"
- if (highlightsByKind[kind] or 0)>=(highlightLimits[kind] or 4) then return false end
+ local isLoot=kind=="loot" or kind=="top"
+ local canHighlight=(highlightsByKind[kind] or 0)<(highlightLimits[kind] or 4)
+ if not canHighlight and not (isLoot and entry) then return false end
  local pos=part.Position
  for _,prior in ipairs(visualPositions) do
   if prior.kind==kind and (prior.pos-pos).Magnitude<(kind=="loot" and 1.2 or 3.5) then return false end
  end
- local isLoot=kind=="loot" or kind=="top"
+ if canHighlight then
  local h=obj("Highlight",{
   Adornee=target,FillColor=color,
   OutlineColor=kind=="top" and Color3.fromRGB(255,255,255) or color,
-  FillTransparency=kind=="top" and .08 or (isLoot and .30 or .83),
+  FillTransparency=kind=="top" and .18 or (isLoot and .48 or .83),
   OutlineTransparency=isLoot and 0 or .12,
   DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
  },workspace)
  visuals[#visuals+1]=h
  highlightsShown=highlightsShown+1
  highlightsByKind[kind]=(highlightsByKind[kind] or 0)+1
+ end
  visualPositions[#visualPositions+1]={pos=pos,kind=kind}
- if cfg.labels and labelsShown<4 then
+ if isLoot and entry then lootArrow.priceMarker(part,entry,color,kind=="top") end
+ if not isLoot and cfg.labels and labelsShown<4 then
   local root=getRoot()
   local dist=root and (pos-root.Position).Magnitude or math.huge
   if dist<=35 then
@@ -2329,22 +2365,27 @@ local function scan()
  if cfg.topLoot and lastBestLoot then
   mark(lastBestLoot.target,lastBestLoot.part,
    "ТОП: "..lastBestLoot.name.." ("..shortMoney(lastBestLoot.price)..")",
-   colors.top,"top")
+   colors.top,"top",lastBestLoot)
  end
  if cfg.loot then
   table.sort(pickupCandidates,function(a,b)
    if a.verified~=b.verified then return a.verified end
+   -- Keep nearby loot visible while giving expensive targets priority.
+   local av,bv=(a.price or 0)>=80,(b.price or 0)>=80
+   if av~=bv then return av end
+   if av and a.price~=b.price then return a.price>b.price end
    if a.dist~=b.dist then return a.dist<b.dist end
    return tostring(a.name)<tostring(b.name)
   end)
   for _,entry in ipairs(pickupCandidates) do
-   if counts.loot>=12 then break end
-   if entry.dist<=maxRange and (entry~=lastBestLoot or not cfg.topLoot) then
+   if counts.loot>=24 then break end
+   if entry.dist<=maxRange and (entry~=lastBestLoot or not cfg.topLoot)
+      and (not cfg.valuableOnly or (entry.price and entry.price>=80)) then
     local name=(entry.verified and "ЛУТ: " or "ВОЗМОЖНО: ")..entry.name
     local label=name..(entry.price and
      (" ("..shortMoney(entry.price)..")") or "")
-    local color=entry.verified and colors.loot or colors.unverified
-    if mark(entry.target,entry.part,label,color,"loot") then
+    local color=entry.verified and lootArrow.priceColor(entry.price) or colors.unverified
+    if mark(entry.target,entry.part,label,color,"loot",entry) then
      counts.loot=counts.loot+1
     end
    end
@@ -2659,4 +2700,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.11.7 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.11.8 TEST launched; PlaceId:",game.PlaceId)
