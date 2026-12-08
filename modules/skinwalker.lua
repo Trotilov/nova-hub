@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.12.0 TEST (compact button and experimental wall noclip)
+-- NOVA SKINWALKER v0.12.1 TEST (wall noclip ground checks)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.12.0 TEST"
+local NOVA_VERSION="v0.12.1 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0120_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0121_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.0",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.1",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -2625,7 +2625,7 @@ local wasBright=false
 local originalSpeed=setmetatable({},{__mode="k"})
 -- Experimental wall-only noclip: never disable the character's floor collision.
 -- Only change nearby, vertical, thin, anchored wall geometry locally.
-local burrow={saved={},character=nil}
+local burrow={saved={},character=nil,lastSafe=nil,lastSafeAt=0}
 do
  local b=burrow
  local function restore(part)
@@ -2635,7 +2635,7 @@ do
  end
  function b.restore()
   for part in pairs(b.saved) do restore(part) end
-  b.character=nil
+  b.character=nil b.lastSafe=nil b.lastSafeAt=0
  end
  local function nearPart(part,position,margin)
   local p=part.CFrame:PointToObjectSpace(position)
@@ -2656,6 +2656,41 @@ do
   if hasAny(name,{"floor","ceiling","stairs","platform","ground","terrain","elevator","lift"}) then return false end
   return true
  end
+ local function support(char,root,hum,position,extra)
+  local ignore={char}
+  for part in pairs(b.saved) do ignore[#ignore+1]=part end
+  if extra then ignore[#ignore+1]=extra end
+  local params=RaycastParams.new()
+  params.FilterType=Enum.RaycastFilterType.Exclude
+  params.FilterDescendantsInstances=ignore
+  params.RespectCanCollide=true
+  local footY=root.Position.Y-root.Size.Y*.5-hum.HipHeight
+  local origin=Vector3.new(position.X,footY+1.25,position.Z)
+  local hit=workspace:Raycast(origin,Vector3.new(0,-3.2,0),params)
+  if hit and hit.Normal.Y>=.75 and math.abs(hit.Position.Y-footY)<=1.4 then return hit end
+ end
+ local function exitDistance(part,root,dir)
+  local pos=part.CFrame:PointToObjectSpace(root.Position)
+  local d=part.CFrame:VectorToObjectSpace(dir)
+  local h=part.Size*.5
+  -- Travel through the thin axis, not along the length of a wall.
+  local v,x,half
+  if part.Size.X<=part.Size.Z then v,x,half=d.X,pos.X,h.X
+  else v,x,half=d.Z,pos.Z,h.Z end
+  if math.abs(v)<.45 then return nil end
+  local exit=((v>0 and half or -half)-x)/v
+  if exit<0 or exit>8 then return nil end
+  return exit+1.6
+ end
+ local function safeExit(part,char,root,hum,dir,right)
+  local dist=exitDistance(part,root,dir)
+  if not dist then return false end
+  local pos=root.Position+dir*dist
+  for _,side in ipairs({0,-.7,.7}) do
+   if not support(char,root,hum,pos+right*side,part) then return false end
+  end
+  return true
+ end
  function b.update()
   local char,root,hum=getChar(),getRoot(),getHum()
   if not active or not cfg.noClip or not char or not root or not hum or hum.Health<=0 then b.restore() return end
@@ -2664,6 +2699,34 @@ do
    if not part.Parent or not nearPart(part,root.Position,3.2) then restore(part)
    elseif part.CanCollide then part.CanCollide=false end
   end
+  local grounded=support(char,root,hum,root.Position)
+  if grounded and hum.FloorMaterial~=Enum.Material.Air and not next(b.saved) then
+   b.lastSafe=root.CFrame b.lastSafeAt=os.clock()
+  end
+  if not grounded then
+   if next(b.saved) then
+    -- Emergency rollback only to a recently observed, nearby grounded position.
+    local safe=b.lastSafe
+    local canReturn=safe and os.clock()-b.lastSafeAt<4 and
+     (safe.Position-root.Position).Magnitude<10 and root.AssemblyLinearVelocity.Y<0
+    if canReturn then
+     local params=RaycastParams.new()
+     params.FilterType=Enum.RaycastFilterType.Exclude
+     params.FilterDescendantsInstances={char}
+     params.RespectCanCollide=true
+     local hit=workspace:Raycast(safe.Position,Vector3.new(0,-(root.Size.Y*.5+hum.HipHeight+1.5),0),params)
+     canReturn=hit and hit.Normal.Y>=.75
+    end
+    b.restore()
+    cfg.noClip=false redrawToggles()
+    if canReturn then
+     root.CFrame=safe root.AssemblyLinearVelocity=Vector3.zero
+    end
+    setStatus("Норки: нет опоры, отключено",5)
+   end
+   return
+  end
+  if hum.FloorMaterial==Enum.Material.Air and not next(b.saved) then return end
   local move=hum.MoveDirection
   local dir=Vector3.new(move.X,0,move.Z)
   if dir.Magnitude<.1 then return end
@@ -2676,7 +2739,7 @@ do
   for _,side in ipairs({0,-.8,.8}) do
    for _,height in ipairs({0,1.3,-1}) do
     local hit=workspace:Raycast(root.Position+right*side+Vector3.new(0,height,0),dir*3.4,params)
-    if hit and wall(hit.Instance,hit.Normal) then
+    if hit and wall(hit.Instance,hit.Normal) and safeExit(hit.Instance,char,root,hum,dir,right) then
      local part=hit.Instance
      if not b.saved[part] then b.saved[part]={value=part.CanCollide} end
      part.CanCollide=false
@@ -2787,4 +2850,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.12.0 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.12.1 TEST launched; PlaceId:",game.PlaceId)
