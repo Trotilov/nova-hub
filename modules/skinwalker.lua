@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.2 TEST (compact redline UI; upgraded generated mascot atlas)
+-- NOVA SKINWALKER v0.10.3 TEST (original full-color NOVA skin atlas; UI-only)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.2 TEST"
+local NOVA_VERSION="v0.10.3 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,9 +441,91 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0102_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0103_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
+-- One original, full-color RGBA atlas. UI images only, no game-state changes.
+local art={uri=nil,loading=false,status="ожидание",widgets={},keys=setmetatable({},{__mode="k"}),nav={},
+ rects={
+ nova_idle={0,0,198,168},nova_alert={212,0,184,167},
+ lir_idle={0,180,188,165},lir_happy={212,180,200,168},
+ hero={420,0,359,232},panel={790,0,198,249},row={420,240,300,68},
+ chip={735,310,158,56},nav={420,315,161,68},logo={0,360,190,128},
+ nova_tag={210,360,129,54},lir_tag={350,360,125,54},
+ stripe={490,390,148,36},paw={660,390,47,50},cheese={720,390,72,68},
+ cat_icon={810,390,61,44},mouse_icon={880,390,61,42},
+ threat={0,520,52,35},loot={65,520,52,35},collect={130,520,52,35},
+ door={195,520,52,35},speed={260,520,52,35},light={325,520,52,35},
+ home={420,520,37,29},settings={475,520,37,29},about={530,520,37,29}
+ }}
+function art.select(o,key)
+ local r=art.rects[key]
+ if not r or art.keys[o]==key then return end
+ art.keys[o]=key
+ o.ImageRectOffset=Vector2.new(r[1],r[2])
+ o.ImageRectSize=Vector2.new(r[3],r[4])
+end
+function art.bind(o,key)
+ art.widgets[#art.widgets+1]=o
+ art.select(o,key)
+ if art.uri then o.Image=art.uri end
+ return o
+end
+function art.paint(parent,key,props)
+ local p={Name="NOVA_art_"..key,BackgroundTransparency=1,BorderSizePixel=0,
+  Active=false,Image="",Size=UDim2.fromScale(1,1),ZIndex=1,ScaleType=Enum.ScaleType.Stretch}
+ for k,v in pairs(props or {}) do p[k]=v end
+ return art.bind(obj("ImageLabel",p,parent),key)
+end
+function art.textMirror(button,props)
+ local p={BackgroundTransparency=1,Active=false,Size=UDim2.fromScale(1,1),ZIndex=3,
+  Text=button.Text,TextColor3=button.TextColor3,Font=button.Font,TextSize=button.TextSize,
+  TextXAlignment=button.TextXAlignment,TextYAlignment=button.TextYAlignment,
+  TextWrapped=button.TextWrapped,TextTruncate=Enum.TextTruncate.AtEnd}
+ for k,v in pairs(props or {}) do p[k]=v end
+ local label=obj("TextLabel",p,button)
+ button.TextTransparency=1
+ con(button:GetPropertyChangedSignal("Text"):Connect(function() label.Text=button.Text end))
+ con(button:GetPropertyChangedSignal("TextColor3"):Connect(function() label.TextColor3=button.TextColor3 end))
+ return label
+end
+function art.load(force)
+ if art.loading or (art.uri and not force) then return end
+ art.loading=true art.status="загрузка PNG"
+ task.spawn(function()
+  local ok,result=pcall(function()
+   local register=type(getcustomasset)=="function" and getcustomasset or (type(getsynasset)=="function" and getsynasset or nil)
+   if not register or type(writefile)~="function" then error("нет API локальных изображений") end
+   local file="nova_skin_0103_rgba.png"
+   local function valid(bytes)
+    return type(bytes)=="string" and #bytes==628717 and bytes:sub(1,8)==string.char(137,80,78,71,13,10,26,10)
+   end
+   local bytes
+   if type(readfile)=="function" then
+    local found,cached=pcall(readfile,file)
+    if found and valid(cached) then bytes=cached end
+   end
+   if not bytes then
+    bytes=game:HttpGet("https://raw.githubusercontent.com/Trotilov/nova-hub/main/assets/nova_skin_0103_rgba.png",true)
+    if not valid(bytes) then error("PNG не получен или повреждён") end
+    writefile(file,bytes)
+   end
+   local uri=register(file)
+   if type(uri)~="string" or uri=="" then error("API не вернул изображение") end
+   return uri
+  end)
+  if not active then return end
+  art.loading=false
+  if ok then
+   art.uri=result art.status="PNG зарегистрирован"
+   for _,image in ipairs(art.widgets) do
+    if image.Parent then image.Image=result end
+   end
+  else
+   art.status="ошибка: "..tostring(result):sub(1,100)
+  end
+ end)
+end
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
  workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
 local panelH=424
@@ -456,22 +538,23 @@ local panel=obj("Frame",{
 },gui)
 corner(panel,12)
 obj("UIScale",{Scale=panelScale},panel)
-obj("UIGradient",{Color=ColorSequence.new(Color3.fromRGB(30,13,23),Color3.fromRGB(10,9,13)),Rotation=115},panel)
+art.paint(panel,"panel",{ImageTransparency=.08})
 obj("UIStroke",{
  Color=Color3.fromRGB(248,52,102),Thickness=1.5,Transparency=.06
 },panel)
 local header=obj("Frame",{
- BackgroundTransparency=1,Size=UDim2.new(1,-13,0,36),
+ ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-13,0,36),
  Position=UDim2.fromOffset(8,3),Active=true
 },panel)
+art.paint(header,"logo",{Position=UDim2.fromOffset(0,0),Size=UDim2.fromOffset(40,31),ScaleType=Enum.ScaleType.Fit})
 obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-96,0,21),Position=UDim2.fromOffset(5,0),
- Font=Enum.Font.GothamBold,Text="NOVA.exe",TextColor3=Color3.fromRGB(255,83,112),
- TextSize=20,TextXAlignment=Enum.TextXAlignment.Left
+ ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,21),Position=UDim2.fromOffset(43,0),
+ Font=Enum.Font.GothamBold,Text="NOVA.exe",TextColor3=Color3.fromRGB(255,239,244),
+ TextSize=18,TextXAlignment=Enum.TextXAlignment.Left
 },header)
 obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.2",TextSize=9,
+ ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.3",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -490,7 +573,9 @@ local function headButton(text,offset,fn)
   TextColor3=Color3.new(1,1,1),BorderSizePixel=0
  },header)
  corner(b,7)
- obj("UIStroke",{Color=Color3.fromRGB(209,53,96),Thickness=1,Transparency=.12},b)
+ art.paint(b,"chip")
+ art.textMirror(b)
+ obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(209,53,96),Thickness=1,Transparency=.28},b)
  con(b.MouseButton1Click:Connect(fn))
 end
 headButton("-",-55,function() panel.Visible=false openButton.Visible=true end)
@@ -584,20 +669,22 @@ local pages={}
 local currentPage="home"
 local pageNames={home="ГЛАВНАЯ",settings="УТИЛИТЫ",advanced="ТОНКАЯ НАСТРОЙКА",about="О НАС"}
 local topLabel=obj("TextLabel",{
- Visible=false,BackgroundTransparency=1,Position=UDim2.fromOffset(10,42),
+ Visible=false,ZIndex=2,BackgroundTransparency=1,Position=UDim2.fromOffset(10,42),
  Size=UDim2.new(1,-22,0,19),Text=pageNames.home,
  Font=Enum.Font.GothamBold,TextSize=11,TextColor3=Color3.fromRGB(242,106,135),
  TextXAlignment=Enum.TextXAlignment.Left
 },panel)
 local backButton=obj("TextButton",{
- Visible=false,BackgroundColor3=Color3.fromRGB(39,30,43),BorderSizePixel=0,
+ Visible=false,ZIndex=2,BackgroundColor3=Color3.fromRGB(39,30,43),BorderSizePixel=0,
  Position=UDim2.fromOffset(9,36),Size=UDim2.fromOffset(77,23),
  Text="< НАЗАД",Font=Enum.Font.GothamBold,TextSize=11,
  TextColor3=Color3.fromRGB(255,235,240)
 },panel)
 corner(backButton,6)
+art.paint(backButton,"nav")
+art.textMirror(backButton)
 local pageHost=obj("Frame",{
- BackgroundTransparency=1,ClipsDescendants=true,
+ ZIndex=2,BackgroundTransparency=1,ClipsDescendants=true,
  Position=UDim2.fromOffset(8,63),Size=UDim2.new(1,-16,1,-101)
 },panel)
 local function makePage(name)
@@ -643,7 +730,8 @@ local function showPage(name)
  for key,b in pairs(tabButtons) do
   b.Visible=name~="advanced"
   b.BackgroundColor3=key==name and Color3.fromRGB(168,25,69) or Color3.fromRGB(35,18,29)
-  b.TextColor3=key==name and Color3.fromRGB(255,215,226) or Color3.fromRGB(190,170,182)
+  b.TextColor3=key==name and Color3.fromRGB(255,250,252) or Color3.fromRGB(217,201,211)
+  if art.nav[key] then art.nav[key].ImageTransparency=key==name and .5 or 0 end
  end
  pages[name].CanvasPosition=Vector2.new(0,0)
  redrawToggles()
@@ -653,18 +741,22 @@ do
  local tabs={{"home","Главная"},{"settings","Настройки"},{"about","О нас"}}
  for i,entry in ipairs(tabs) do
   local key=entry[1]
-  local b=obj("TextButton",{Position=UDim2.new((i-1)/3,8-(i-1)*5,0,36),
+  local b=obj("TextButton",{ZIndex=2,Position=UDim2.new((i-1)/3,8-(i-1)*5,0,36),
    Size=UDim2.new(1/3,-7,0,24),BackgroundColor3=Color3.fromRGB(35,25,34),
    BorderSizePixel=0,Text=entry[2],TextColor3=Color3.fromRGB(190,170,182),
    Font=Enum.Font.GothamBold,TextSize=10},panel)
   corner(b,6)
-  obj("UIStroke",{Color=Color3.fromRGB(170,46,87),Thickness=1,Transparency=.36},b)
+  art.nav[key]=art.paint(b,"nav")
+  art.paint(b,key,{Position=UDim2.fromOffset(5,4),Size=UDim2.fromOffset(18,16),ZIndex=2,ScaleType=Enum.ScaleType.Fit})
+  art.textMirror(b,{Position=UDim2.fromOffset(22,0),Size=UDim2.new(1,-25,1,0)})
+  obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(170,46,87),Thickness=1,Transparency=.5},b)
   tabButtons[key]=b
   con(b.MouseButton1Click:Connect(function()showPage(key)end))
  end
 end
+art.paint(panel,"row",{Position=UDim2.new(0,8,1,-34),Size=UDim2.new(1,-16,0,30)})
 statusLine=obj("TextLabel",{
- BackgroundColor3=Color3.fromRGB(32,14,25),BorderSizePixel=0,
+ ZIndex=2,BackgroundColor3=Color3.fromRGB(32,14,25),BackgroundTransparency=.65,BorderSizePixel=0,
  Size=UDim2.new(1,-16,0,30),Position=UDim2.new(0,8,1,-34),
  Text="NOVA: загружаю...",TextSize=10,
  TextColor3=Color3.fromRGB(230,216,231),
@@ -672,7 +764,7 @@ statusLine=obj("TextLabel",{
  TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center
 },panel)
 corner(statusLine,7)
-obj("UIStroke",{Color=Color3.fromRGB(212,47,94),Thickness=1,Transparency=.15},statusLine)
+obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(212,47,94),Thickness=1,Transparency=.5},statusLine)
 obj("UIPadding",{
  PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)
 },statusLine)
@@ -774,8 +866,9 @@ local function row(label,click)
   Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left
  },scroll)
  corner(b,7)
- obj("UIStroke",{Color=Color3.fromRGB(140,46,78),Thickness=1,Transparency=.33},b)
- obj("UIGradient",{Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(192,163,181)),Rotation=25},b)
+ art.paint(b,"row")
+ art.textMirror(b)
+ obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(140,46,78),Thickness=1,Transparency=.65},b)
  con(b.MouseButton1Click:Connect(function()
   local ok,err=pcall(click)
   if not ok then setStatus("Ошибка: "..tostring(err):sub(1,150),8) end
@@ -810,7 +903,7 @@ end
 
 -- One primary control per function; independent flags remain in advanced settings.
 local function modeRow(label,states)
- local b,chip
+ local b,chip,chipArt,chipText
  local function current()
   for i,state in ipairs(states) do
    local match=true
@@ -824,12 +917,13 @@ local function modeRow(label,states)
  local function draw()
   local state=states[current()]
   chip.Text=state and state.label or "Свой режим"
-  chip.TextColor3=state and state.off and Color3.fromRGB(170,165,175)
+  chip.TextColor3=state and state.off and Color3.fromRGB(196,188,196)
    or state and state.warning and Color3.fromRGB(255,194,116)
-   or Color3.fromRGB(255,224,233)
+   or Color3.fromRGB(255,248,251)
   chip.BackgroundColor3=state and state.off and Color3.fromRGB(48,38,47)
    or state and state.warning and Color3.fromRGB(91,48,37)
    or Color3.fromRGB(148,24,65)
+  chipArt.ImageTransparency=state and state.off and .1 or .58
  end
  b=row("",function()
   local index=current()
@@ -838,101 +932,82 @@ local function modeRow(label,states)
   redrawToggles()
  end)
  b.Text=""
- obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(9,0),
-  Size=UDim2.new(1,-115,1,0),Text=label,Font=Enum.Font.GothamMedium,TextSize=11,
+ local iconKey=({["Детектор угроз"]="threat",["Сканер лута"]="loot",["Автосбор"]="collect",["Скорость"]="speed",["AutoDoor"]="door",["Fullbright"]="light"})[label]
+ if iconKey then art.paint(b,iconKey,{Position=UDim2.fromOffset(7,3),Size=UDim2.fromOffset(27,21),ZIndex=2,ScaleType=Enum.ScaleType.Fit}) end
+ obj("TextLabel",{ZIndex=3,BackgroundTransparency=1,Position=UDim2.fromOffset(38,0),
+  Size=UDim2.new(1,-149,1,0),Text=label,Font=Enum.Font.GothamMedium,TextSize=11,
   TextColor3=Color3.fromRGB(240,235,240),TextXAlignment=Enum.TextXAlignment.Left,
   TextTruncate=Enum.TextTruncate.AtEnd},b)
- chip=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(73,31,45),BorderSizePixel=0,
+ chip=obj("TextLabel",{ZIndex=3,BackgroundColor3=Color3.fromRGB(73,31,45),BorderSizePixel=0,
   Position=UDim2.new(1,-103,0,3),Size=UDim2.fromOffset(96,21),
   Font=Enum.Font.GothamBold,TextSize=10,Text=""},b)
  corner(chip,6)
- obj("UIStroke",{Color=Color3.fromRGB(235,59,107),Thickness=1,Transparency=.38},chip)
+ chipArt=art.paint(chip,"chip")
+ chipText=art.textMirror(chip)
+ obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(235,59,107),Thickness=1,Transparency=.55},chip)
  toggleViews[label]=toggleViews[label] or {}
  table.insert(toggleViews[label],draw)
  draw()
  return b
 end
 scroll=pages.home
--- Actual generated sprites. Four frames in one 192x160 atlas.
+-- Original PNG mascots at native artwork resolution; no palette reduction.
 local mascotUI={status="не загружены",ready=false,loading=false,alert=false,happy=false,tapUntil=0,novaTap=0,lirTap=0}
 do
  local m=mascotUI
  m.card=obj("Frame",{Name="Mascots",LayoutOrder=-20,Visible=cfg.mascots,
   Size=UDim2.new(1,-2,0,90),BackgroundColor3=Color3.fromRGB(25,16,24),BorderSizePixel=0},scroll)
  corner(m.card,8)
- obj("UIStroke",{Color=Color3.fromRGB(239,48,103),Thickness=1.2,Transparency=.14},m.card)
- obj("UIGradient",{Color=ColorSequence.new(Color3.fromRGB(53,16,34),Color3.fromRGB(23,12,23)),Rotation=0},m.card)
- local function makeMascot(name,index,color)
-  local holder=obj("Frame",{Size=UDim2.new(.5,-3,1,0),Position=UDim2.new(index*.5,2,0,0),
+ art.paint(m.card,"hero")
+ art.paint(m.card,"paw",{Position=UDim2.fromOffset(12,48),Size=UDim2.fromOffset(17,18),ImageTransparency=.30})
+ art.paint(m.card,"cheese",{Position=UDim2.new(1,-29,0,48),Size=UDim2.fromOffset(18,17)})
+ local function makeMascot(name,index,color,key,tagKey)
+  local holder=obj("Frame",{ZIndex=2,Size=UDim2.new(.5,-3,1,0),Position=UDim2.new(index*.5,2,0,0),
    BackgroundTransparency=1},m.card)
-  local pic=obj("ImageButton",{Name=name,BackgroundTransparency=1,AutoButtonColor=false,
-   Size=UDim2.fromOffset(100,83),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,-1),
-   Image="",ImageRectOffset=Vector2.new(0,index*80),ImageRectSize=Vector2.new(96,80),
-   ScaleType=Enum.ScaleType.Fit},holder)
-  local tag=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(62,17,39),BorderSizePixel=0,
-   AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,71),Size=UDim2.new(.68,0,0,17),ZIndex=3,
-   Text=name,Font=Enum.Font.GothamBold,TextSize=10,TextColor3=color},holder)
+  local pic=art.bind(obj("ImageButton",{Name=name,BackgroundTransparency=1,AutoButtonColor=false,
+   ZIndex=2,Size=UDim2.fromOffset(111,87),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,-1),
+   Image="",ScaleType=Enum.ScaleType.Fit},holder),key)
+  local tag=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(48,17,32),BackgroundTransparency=.3,BorderSizePixel=0,
+   AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,69),Size=UDim2.fromOffset(85,20),ZIndex=3,
+   Text=name,Font=Enum.Font.GothamMedium,TextSize=10,TextColor3=color},holder)
   corner(tag,5)
-  obj("UIStroke",{Color=Color3.fromRGB(240,62,113),Thickness=1,Transparency=.24},tag)
+  local tagArt=art.paint(tag,tagKey,{ZIndex=2,ScaleType=Enum.ScaleType.Stretch})
   local fallback=obj("TextLabel",{BackgroundTransparency=1,Size=UDim2.new(1,-8,0,60),
-   Position=UDim2.fromOffset(4,3),Text="Загрузка спрайта",TextWrapped=true,
+   Position=UDim2.fromOffset(4,3),Text="Загрузка спрайта",TextWrapped=true,ZIndex=3,
    Font=Enum.Font.Gotham,TextSize=10,TextColor3=Color3.fromRGB(180,153,167)},holder)
   fallback.Active=false
-  return pic,tag,fallback
+  return pic,tag,fallback,tagArt
  end
- m.nova,m.novaTag,m.novaFallback=makeMascot("Нова",0,Color3.fromRGB(255,139,166))
- m.lir,m.lirTag,m.lirFallback=makeMascot("Лир",1,Color3.fromRGB(240,191,148))
+ m.nova,m.novaTag,m.novaFallback,m.novaTagArt=makeMascot("Нова",0,Color3.fromRGB(255,232,241),"nova_idle","nova_tag")
+ m.lir,m.lirTag,m.lirFallback,m.lirTagArt=makeMascot("Лир",1,Color3.fromRGB(245,219,192),"lir_idle","lir_tag")
  function m.draw()
   m.card.Visible=cfg.mascots
+  m.loading=art.loading
+  m.ready=art.uri~=nil
+  m.status=art.status
   if not cfg.mascots then return end
   local tapped=os.clock()<m.tapUntil
-  m.nova.ImageRectOffset=Vector2.new((m.alert or (tapped and m.novaTap>0)) and 96 or 0,0)
-  m.lir.ImageRectOffset=Vector2.new((m.happy or (tapped and m.lirTap>0)) and 96 or 0,80)
-  m.novaTag.Text=m.alert and "Нова / NPC рядом" or "Нова"
+  art.select(m.nova,(m.alert or (tapped and m.novaTap>0)) and "nova_alert" or "nova_idle")
+  art.select(m.lir,(m.happy or (tapped and m.lirTap>0)) and "lir_happy" or "lir_idle")
+  m.novaTag.Text=m.alert and "NPC рядом" or "Нова"
   m.lirTag.Text=m.happy and "Лир / ура!" or "Лир"
   local novaLoaded=m.ready and m.nova.IsLoaded
   local lirLoaded=m.ready and m.lir.IsLoaded
+  local novaTagLoaded=novaLoaded and m.novaTagArt.IsLoaded and not m.alert
+  local lirTagLoaded=lirLoaded and m.lirTagArt.IsLoaded and not m.happy
+  m.novaTagArt.Visible=novaTagLoaded
+  m.lirTagArt.Visible=lirTagLoaded
+  m.novaTag.TextTransparency=novaTagLoaded and 1 or 0
+  m.lirTag.TextTransparency=lirTagLoaded and 1 or 0
   m.novaFallback.Visible=not novaLoaded
   m.lirFallback.Visible=not lirLoaded
   m.novaFallback.Text=m.loading and "Загрузка спрайта..." or "Спрайт недоступен"
   m.lirFallback.Text=m.novaFallback.Text
-  if novaLoaded and lirLoaded then m.status="изображения загружены" end
+  if novaLoaded and lirLoaded then m.status="полноцветный атлас загружен" end
  end
- function m.load()
-  if m.loading or m.ready or not cfg.mascots then return end
-  m.loading=true m.status="загрузка"
-  task.spawn(function()
-   local ok,result=pcall(function()
-    local register=type(getcustomasset)=="function" and getcustomasset or (type(getsynasset)=="function" and getsynasset or nil)
-    if not register or type(writefile)~="function" then error("нет API локальных изображений") end
-    local file="nova_mascots_0102.png"
-    local function valid(bytes)
-     return type(bytes)=="string" and #bytes==7054 and bytes:sub(1,8)==string.char(137,80,78,71,13,10,26,10)
-    end
-    local bytes=nil
-    if type(readfile)=="function" then
-     local found,cached=pcall(readfile,file)
-     if found and valid(cached) then bytes=cached end
-    end
-    if not bytes then
-     bytes=game:HttpGet("https://raw.githubusercontent.com/Trotilov/nova-hub/main/assets/nova_mascots_0102.png",true)
-     if not valid(bytes) then error("PNG не получен или повреждён") end
-     writefile(file,bytes)
-    end
-    local uri=register(file)
-    if type(uri)~="string" or uri=="" then error("API не вернул изображение") end
-    return uri
-   end)
-   if not active then return end
-   m.loading=false
-   if ok then
-    m.ready=true m.status="PNG зарегистрирован, ожидаю отображение"
-    m.nova.Image=result m.lir.Image=result
-   else
-    m.status="ошибка: "..tostring(result):sub(1,100)
-   end
-   m.draw()
-  end)
+ function m.load(force)
+  art.load(force)
+  m.draw()
  end
  con(m.nova.MouseButton1Click:Connect(function()
   m.novaTap=m.novaTap+1 m.lirTap=0 m.tapUntil=os.clock()+3
@@ -953,18 +1028,19 @@ local hudHints={}
 local hudCard=obj("Frame",{LayoutOrder=-10,Size=UDim2.new(1,-2,0,42),
  BackgroundColor3=Color3.fromRGB(32,16,27),BorderSizePixel=0},scroll)
 corner(hudCard,7)
-obj("UIStroke",{Color=Color3.fromRGB(174,49,89),Thickness=1,Transparency=.3},hudCard)
+art.paint(hudCard,"row")
+obj("UIStroke",{Color=Color3.fromRGB(174,49,89),Thickness=1,Transparency=.6},hudCard)
 local function hudLabel(x,y,w,txt)
- return obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.new(x,8,y,0),
+ return obj("TextLabel",{ZIndex=2,BackgroundTransparency=1,Position=UDim2.new(x,8,y,0),
   Size=UDim2.new(w,-16,0,20),Text=txt,Font=Enum.Font.GothamMedium,TextSize=11,
-  TextColor3=Color3.fromRGB(255,170,186),TextXAlignment=Enum.TextXAlignment.Left,
+  TextColor3=Color3.fromRGB(239,225,233),TextXAlignment=Enum.TextXAlignment.Left,
   TextTruncate=Enum.TextTruncate.AtEnd},hudCard)
 end
 local floorLabel=hudLabel(0,0,.24,"ЭТАЖ: —")
 local bagLabel=hudLabel(.24,0,.34,"РЮКЗАК: —")
 local quotaLabel=hudLabel(.58,0,.42,"КВОТА: —")
 floorLabel.TextSize=10 bagLabel.TextSize=10 quotaLabel.TextSize=10
-local track=obj("Frame",{BackgroundColor3=Color3.fromRGB(57,42,49),BorderSizePixel=0,
+local track=obj("Frame",{ZIndex=2,BackgroundColor3=Color3.fromRGB(57,42,49),BorderSizePixel=0,
  Position=UDim2.fromOffset(8,22),Size=UDim2.new(1,-16,0,4),ClipsDescendants=true},hudCard)
 corner(track,3)
 local fill=obj("Frame",{BackgroundColor3=Color3.fromRGB(236,70,100),BorderSizePixel=0,
@@ -1077,7 +1153,7 @@ end)
 drawMascotToggle()
 row("Проверить изображения",function()
  setStatus("Спрайты: "..mascotUI.status,9)
- if not mascotUI.ready then mascotUI.load() end
+ if not mascotUI.ready or not mascotUI.nova.IsLoaded then mascotUI.load(true) end
 end)
 local manualLiftButton
 manualLiftButton=row(manualLiftCenter and "Сбросить метку лифта" or "Отметить лифт здесь",function()
@@ -1263,6 +1339,7 @@ do
   BackgroundColor3=Color3.fromRGB(36,23,31),BorderSizePixel=0,TextWrapped=true,
   Font=Enum.Font.Gotham,TextSize=12,TextColor3=Color3.fromRGB(243,201,218)},scroll)
  corner(about,8)
+ art.paint(about,"paw",{Size=UDim2.fromOffset(18,18),Position=UDim2.fromOffset(8,8),ImageTransparency=.35})
 end
 scroll=pages.home
 showPage("home")
@@ -1791,4 +1868,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.2 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.3 TEST launched; PlaceId:",game.PlaceId)
