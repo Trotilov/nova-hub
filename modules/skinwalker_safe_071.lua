@@ -295,13 +295,19 @@ local function scannerClickCandidate(detector)
  local node=detector.Parent
  local part=interactionPart(detector)
  if not part or not part:IsDescendantOf(workspace) then return false,false end
+ if isStaticFurniture(node.Name) then return false,false end
  local ancestor=node
  local model=nil
  for i=1,5 do
   if not ancestor or ancestor==workspace then break end
-  if isStaticFurniture(ancestor.Name) then return false,false end
   if ancestor:IsA("Model") then
    if ancestor:FindFirstChildOfClass("Humanoid") then return false,false end
+   -- Item models can themselves be parented UNDER a table or shelf.
+   -- Stop at the furniture boundary, but keep the smaller item model.
+   if isStaticFurniture(ancestor.Name) then
+    if not model then return false,false end
+    break
+   end
    if not model then model=ancestor end
   end
   ancestor=ancestor.Parent
