@@ -325,7 +325,7 @@ local function lootAdornee(from,part,verified)
  if node and node:IsA("Attachment") then node=node.Parent end
  for i=1,3 do
   if not node or node==workspace then break end
-  if node:IsA("Tool") then return node end
+  if node:IsA("Tool") then return part end
   if node:IsA("Model") and not node:FindFirstChildOfClass("Humanoid") and
      not isStaticFurniture(node.Name) then
    local ok,size=pcall(function()return node:GetExtentsSize()end)
@@ -942,19 +942,33 @@ local topDebug=row("Цена и предметы (проверка)",function()
  local total=#latestLootCandidates
  local withPrice=0
  local tableClicks=0
- for _,c in ipairs(latestLootCandidates) do if c.price then withPrice=withPrice+1 end end
+ local named={}
+ for _,entry in ipairs(latestLootCandidates) do
+  if entry.price then withPrice=withPrice+1 end
+  if #named<8 then
+   named[#named+1]=(entry.verified and "OK:" or "?:")..
+    tostring(entry.name or "object"):sub(1,30)..
+    (entry.price and ("="..shortMoney(entry.price)) or "=?")
+  end
+ end
  for c in pairs(clickDetectors) do
   if c.Parent and isLootClick(c) then tableClicks=tableClicks+1 end
  end
- if best then
-  setStatus("Самый дорогой: "..tostring(best.name):sub(1,38)..
-   "\nЦена: "..tostring(best.price).." | с ценой: "..withPrice.."/"..total..
-   "\nClickAPI: "..(type(fireclickdetector)=="function" and "ДА" or "НЕТ").." | кликов: "..tableClicks,14)
- else
-  setStatus("Цена лута не найдена в доступных данных."..
-   "\nКандидатов: "..total.." | с ценой: "..withPrice..
-   "\nClickAPI: "..(type(fireclickdetector)=="function" and "ДА" or "НЕТ").." | кликов: "..tableClicks,14)
- end
+ local report="NOVA SCANNER 2.0\nPlaceId="..tostring(game.PlaceId)..
+  "\nAll candidates="..total.." priced="..withPrice..
+  " | on floor="..lootRadarFloor.." priced="..lootRadarPriced..
+  " suspected="..lootRadarUncertain..
+  "\nClickDetector loot="..tableClicks..
+  " | fireclickdetector="..tostring(type(fireclickdetector)=="function")..
+  "\nTop="..(best and (best.name.." / "..tostring(best.price)) or "no known prices")..
+  "\nCandidates:\n"..table.concat(named,"\n")
+ local copied=false
+ if type(setclipboard)=="function" then copied=pcall(setclipboard,report) end
+ local topString=best and (best.name..": "..shortMoney(best.price)) or "нет данных о ценах"
+ setStatus("Самый дорогой: "..tostring(topString):sub(1,40)..
+  "\nЦены: "..lootRadarPriced.."/"..lootRadarFloor..
+  " | возможно лут: "..lootRadarUncertain..
+  "\nОтчёт: "..(copied and "скопирован!" or "буфер недоступен"),16)
 end)
 local placeButton=row("Проверить PlaceId",function()
  setStatus("PlaceId: "..tostring(game.PlaceId)..
@@ -1405,6 +1419,7 @@ task.spawn(function()
  local lastScan=-100
  local lastCollect=-100
  local lastEffects=-100
+ local lastRadar=-100
  while active do
   local ok,err=pcall(function()
    local now=os.clock()
@@ -1419,6 +1434,10 @@ task.spawn(function()
    if now-lastEffects>.8 then
     lastEffects=now
     updatePlayerEffects()
+   end
+   if now-lastRadar>.32 then
+    lastRadar=now
+    updateLootHud()
    end
    if now>debugUntil then
     local nearest,nearestName=math.huge,""
