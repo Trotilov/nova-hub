@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.2 TEST (quiet ESP, limited labels)
+-- NOVA SKINWALKER v0.3 TEST (no black ESP tags + bright priority loot)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -30,7 +30,7 @@ local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
 local colors={
  suspect=Color3.fromRGB(255,87,108),
  unknown=Color3.fromRGB(237,153,95),
- loot=Color3.fromRGB(255,209,94),
+ loot=Color3.fromRGB(255,225,0),
  elevator=Color3.fromRGB(117,204,255),
  player=Color3.fromRGB(115,231,184)
 }
@@ -94,7 +94,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V02",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V03",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -120,7 +120,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-78,0,16),Position=UDim2.fromOffset(7,25),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.2 TEST",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.3 TEST",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -148,7 +148,7 @@ con(openButton.MouseButton1Click:Connect(function()
 end))
 local sub=obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-26,0,29),Position=UDim2.fromOffset(14,50),
- Text="Тихий ESP: без текста по умолчанию.\nМетки NPC не подтверждают скинволкера.",
+ Text="Лут подсвечен золотым, без чёрных табличек.\nNPC не подтверждает скинволкера.",
  TextColor3=Color3.fromRGB(194,177,192),TextSize=10,Font=Enum.Font.Gotham,
  TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top
 },panel)
@@ -210,7 +210,7 @@ toggle("Лут и предметы","loot")
 toggle("Лифт / выход","elevator")
 toggle("Настоящие игроки","players")
 toggle("Предупреждение о близком NPC","nearby")
-toggle("Текстовые подписи ESP (макс. 4)","labels")
+toggle("Небольшие подписи без фона (макс. 4)","labels")
 section("УДОБСТВО")
 toggle("Подбирать доступный лут (тест)","collect")
 toggle("Fullbright","fullbright")
@@ -295,17 +295,18 @@ local function clearVisuals()
  labelsShown=0
  table.clear(visualPositions)
 end
-local function mark(target,part,label,color)
- -- Default: NO floating labels. Especially no stacked "PICKUP" labels.
- -- Also stop near-identical targets from consuming highlight slots.
+local function mark(target,part,label,color,kind)
+ -- No black label rectangles. High-visibility fill on loot only.
  if highlightsShown>=16 or not part or not part.Parent then return false end
  local pos=part.Position
  for _,prior in ipairs(visualPositions) do
   if (prior-pos).Magnitude<3.5 then return false end
  end
+ local isLoot=kind=="loot"
  local h=obj("Highlight",{
   Adornee=target,FillColor=color,OutlineColor=color,
-  FillTransparency=.90,OutlineTransparency=.20,
+  FillTransparency=isLoot and .30 or .83,
+  OutlineTransparency=isLoot and 0 or .12,
   DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
  },workspace)
  visuals[#visuals+1]=h
@@ -314,20 +315,21 @@ local function mark(target,part,label,color)
  if cfg.labels and labelsShown<4 then
   local root=getRoot()
   local dist=root and (pos-root.Position).Magnitude or math.huge
-  if dist<=45 then
+  if dist<=35 then
    local b=obj("BillboardGui",{
     Adornee=part,AlwaysOnTop=false,
-    MaxDistance=45,
-    Size=UDim2.fromOffset(130,20),
-    StudsOffset=Vector3.new(0,2.7,0)
+    MaxDistance=35,
+    Size=UDim2.fromOffset(105,18),
+    StudsOffset=Vector3.new(0,2.4,0)
    },gui)
    visuals[#visuals+1]=b
    labelsShown=labelsShown+1
    obj("TextLabel",{
-    BackgroundColor3=Color3.fromRGB(14,13,19),
-    BackgroundTransparency=.28,BorderSizePixel=0,
+    BackgroundTransparency=1,BorderSizePixel=0,
     Size=UDim2.fromScale(1,1),
-    Font=Enum.Font.GothamMedium,TextSize=10,
+    Font=Enum.Font.GothamBold,TextSize=10,
+    TextStrokeColor3=Color3.fromRGB(30,18,30),
+    TextStrokeTransparency=.30,
     TextTruncate=Enum.TextTruncate.AtEnd,
     Text=label,TextColor3=color
    },b)
@@ -355,6 +357,42 @@ local function scan()
  local maxRange=cfg.range
  local already={}
  local models=workspace:GetDescendants()
+ -- Prioritize loot so highlights are not exhausted by NPCs.
+ local seenTarget={}
+ for _,thing in ipairs(models) do
+  if (cfg.loot or cfg.elevator) and
+    (thing:IsA("Model") or thing:IsA("BasePart")) and not seenTarget[thing] then
+   local nm=thing.Name
+   local kind=hasAny(nm,words.elevator) and "elevator" or
+     (hasAny(nm,words.loot) and "loot" or nil)
+   if kind and cfg[kind] and counts[kind]<(kind=="loot" and 12 or 3) then
+    -- Avoid tagging every part of a recognized model.
+    if not (thing:IsA("BasePart") and thing.Parent and
+      thing.Parent:IsA("Model") and hasAny(thing.Parent.Name,words.loot)) then
+     local part=partOf(thing)
+     if part and (part.Position-me).Magnitude<=maxRange then
+      mark(thing,part,(kind=="loot" and "ЛУТ: " or "ЛИФТ/ВЫХОД: ")..nm,colors[kind],kind)
+      counts[kind]=counts[kind]+1
+      seenTarget[thing]=true
+     end
+    end
+   end
+  end
+ end
+ -- Prompts are useful if the game's loot objects have anonymous model names.
+ if cfg.loot then
+  for p in pairs(prompts) do
+   if counts.loot>=12 or highlightsShown>=16 then break end
+   if p.Parent and p.Enabled and isLootPrompt(p) then
+    local part=partOf(p.Parent)
+    if part and (part.Position-me).Magnitude<=maxRange and not seenTarget[part] then
+     mark(part,part,"ПОДБОР: "..(p.ObjectText~="" and p.ObjectText or p.ActionText),colors.loot,"loot")
+     seenTarget[part]=true
+     counts.loot=counts.loot+1
+    end
+   end
+  end
+ end
  -- Player characters are confirmed by the Players service, not by their model names.
  if cfg.players then
   for _,p in ipairs(Players:GetPlayers()) do
@@ -363,7 +401,7 @@ local function scan()
     local part=partOf(c)
     if part and (part.Position-me).Magnitude<=maxRange then
      counts.players=counts.players+1
-     mark(c,part,"ИГРОК: "..p.DisplayName,colors.player)
+     mark(c,part,"ИГРОК: "..p.DisplayName,colors.player,"player")
      already[c]=true
     end
    end
@@ -382,7 +420,7 @@ local function scan()
      local label=matching and "ВОЗМОЖНЫЙ ДВОЙНИК: "..thing.Name or
        dangerous and "ПОДОЗРИТЕЛЬНАЯ МОДЕЛЬ: "..thing.Name or
        "NPC (НЕ ПРОВЕРЕН): "..thing.Name
-     mark(thing,part,label,col)
+     mark(thing,part,label,col,"npc")
      counts.npcs=counts.npcs+1
      npcCandidates[#npcCandidates+1]={model=thing,part=part}
      if matching then counts.copies=counts.copies+1 end
@@ -392,41 +430,7 @@ local function scan()
    end
   end
  end
- local seenTarget={}
- for _,thing in ipairs(models) do
-  if (cfg.loot or cfg.elevator) and
-    (thing:IsA("Model") or thing:IsA("BasePart")) and not seenTarget[thing] then
-   local nm=thing.Name
-   local kind=hasAny(nm,words.elevator) and "elevator" or
-     (hasAny(nm,words.loot) and "loot" or nil)
-   if kind and cfg[kind] and counts[kind]<(kind=="loot" and 12 or 3) then
-    -- Avoid tagging every part of a recognized model.
-    if not (thing:IsA("BasePart") and thing.Parent and
-      thing.Parent:IsA("Model") and hasAny(thing.Parent.Name,words.loot)) then
-     local part=partOf(thing)
-     if part and (part.Position-me).Magnitude<=maxRange then
-      mark(thing,part,(kind=="loot" and "ЛУТ: " or "ЛИФТ/ВЫХОД: ")..nm,colors[kind])
-      counts[kind]=counts[kind]+1
-      seenTarget[thing]=true
-     end
-    end
-   end
-  end
- end
- -- Prompts are useful if the game's loot objects have anonymous model names.
- if cfg.loot then
-  for p in pairs(prompts) do
-   if counts.loot>=12 or highlightsShown>=16 then break end
-   if p.Parent and p.Enabled and isLootPrompt(p) then
-    local part=partOf(p.Parent)
-    if part and (part.Position-me).Magnitude<=maxRange and not seenTarget[part] then
-     mark(part,part,"ПОДБОР: "..(p.ObjectText~="" and p.ObjectText or p.ActionText),colors.loot)
-     seenTarget[part]=true
-     counts.loot=counts.loot+1
-    end
-   end
-  end
- end
+
 end
 local function autoCollect()
  if not cfg.collect or type(fireproximityprompt)~="function" then return end
@@ -542,4 +546,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.2 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.3 TEST launched; PlaceId:",game.PlaceId)
