@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.12.3 TEST (single-item AutoBring trial; noclip removed)
+-- NOVA SKINWALKER v0.12.4 TEST (threat compass, camera and bring diagnostics)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.12.3 TEST"
+local NOVA_VERSION="v0.12.4 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -48,7 +48,7 @@ local statusLine
 local debugUntil=0
 local cfg={
  monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
- collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,noCameraShake=true,lootArrow=true,valuableOnly=false,bringMode="off"
+ collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=32,range=100,autoDoor=false,mascots=true,antiDonat=true,noCameraBob=true,noCameraShake=true,lootArrow=true,valuableOnly=false,bringMode="off"
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
 local previousCfg=env.NOVA_SKINWALKER_CFG
@@ -58,6 +58,8 @@ if type(previousCfg)=="table" then
   if type(value)==type(defaultValue) then cfg[key]=value end
  end
 end
+cfg.speedValue=32
+cfg.bringMode="off"
 env.NOVA_SKINWALKER_CFG=cfg
 local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
 local colors={
@@ -114,7 +116,7 @@ end
 local words={
  loot={"scrap","loot","chest","crate","treasure","pickup","collectible","coin","cash","money","valuable","supply","сундук","добыч","ящик","лут"},
  elevator={"elevator","lift","extract","exit zone","лифт","эвакуац"},
- monster={"skinwalker","mimic","monster","creature","impostor","enemy","entity","mutant","stalker","монстр"},
+ monster={"skinwalker","skin walker","mimic","monster","creature","impostor","enemy","entity","mutant","stalker","dog","hound","canine","wolf","beast","пёс","пес","собак","монстр"},
  collect={"collect","take","grab","pick up","pickup","loot","search","забрать","собрать","подобрать","взять"},
  noCollect={"buy","sell","upgrade","shop","trade","purchase","cost","coin shop","elevator","lift","exit","extract","open door","выйти","купить","продать","двер","лифт"}
 }
@@ -441,7 +443,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0123_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0124_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -559,7 +561,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.3",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.12.4",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1412,10 +1414,7 @@ modeRow("Автосбор",{
 })
 modeRow("Скорость",{
  {label="Выкл",off=true,flags={speed=false}},
- {label="20",flags={speed=true,speedValue=20}},
- {label="24",flags={speed=true,speedValue=24}},
- {label="28",flags={speed=true,speedValue=28}},
- {label="32",flags={speed=true,speedValue=32}}
+ {label="MAX (32)",flags={speed=true,speedValue=32}}
 })
 modeRow("AutoBring",{
  {label="Выкл",off=true,flags={bringMode="off"}},
@@ -1739,10 +1738,14 @@ do
     restoreOffset()
     b.base=nil b.cam=nil b.focus=nil
     local cam,hum=eligible()
+    if not cam and cfg.noCameraShake then
+     cam,hum=standardCamera()
+     if cam and not firstPerson(cam) then cam=nil end
+    end
     if not cam then return end
     local offset=hum.CameraOffset
-    -- Only small offsets; leave crouch/large scripted offsets alone.
-    if offset.Magnitude>.001 and offset.Magnitude<=.45 then
+    local cap=cfg.noCameraShake and 3 or .45
+    if offset.Magnitude>.001 and offset.Magnitude<=cap then
      b.hum=hum b.offset=offset
      hum.CameraOffset=Vector3.zero
      b.offsetFrames=b.offsetFrames+1
@@ -1761,19 +1764,21 @@ do
     local cam=standardCamera()
     if not cam or cam~=b.cam or not b.base or not b.focus then return end
     -- Camera subject/type must still be normal. Do not override scripted cutscenes.
-    if (cam.Focus.Position-b.focus.Position).Magnitude>.05 then return end
+    local focusShift=(cam.Focus.Position-b.focus.Position).Magnitude
+    if focusShift>(cfg.noCameraShake and 3 or .05) then return end
     local delta=b.base:ToObjectSpace(cam.CFrame)
     local _,angle=delta:ToAxisAngle()
     local distance=delta.Position.Magnitude
     angle=math.abs(angle)
-    if distance<=.001 and angle<=.001 then return end
+    if distance<=.001 and angle<=.001 and focusShift<=.001 then return end
     if eligible() and distance<=.45 and angle<=math.rad(4) then
      cam.CFrame=b.base
      b.lateFrames=b.lateFrames+1
-    elseif cfg.noCameraShake and distance<=3 and angle<=math.rad(30) then
+    elseif cfg.noCameraShake and distance<=5 and angle<=math.rad(45) then
      -- Stronger late-render effects, including pursuit shake while standing or running.
      -- Standard camera rotation is already included in the base sample.
      cam.CFrame=b.base
+     cam.Focus=b.focus
      b.shakeFrames=b.shakeFrames+1
     end
    end)
@@ -1932,6 +1937,7 @@ row("Диагностика",function()
  local best=lastBestLoot
  local report="NOVA "..NOVA_VERSION..
   "\nNo Camera Bob: "..cameraBob.status.." | offset: "..cameraBob.offsetFrames.." | late: "..cameraBob.lateFrames.." | shake: "..cameraBob.shakeFrames..
+  "\nAutoBring: "..(lootArrow.bringReport or "ожидание")..
   "\nAntiDonat: "..antiDonat.report..
   "\nPlaceId: "..tostring(game.PlaceId)..
   "\nNPC: "..(#models>0 and table.concat(models,", ") or "none")..
@@ -2032,7 +2038,7 @@ corner(reportBox,7)
 scroll=pages.advanced
 section("ДЕТЕКТОР УГРОЗ")
 toggle("ESP монстров","monster")
-toggle("Плашка угрозы (35 studs)","nearby")
+toggle("Стрелка угрозы (60 studs)","nearby")
 section("СКАНЕР")
 toggle("ESP лута","loot")
 toggle("Только ценный лут ($80+)","valuableOnly")
@@ -2207,60 +2213,71 @@ local threatHud={distance=math.huge,name="",target=nil}
 do
  local h=threatHud
  h.frame=obj("Frame",{
-  Name="NOVA_ThreatWarning",Visible=false,Active=false,ZIndex=4,
-  AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-9,0,227),
-  Size=UDim2.fromOffset(192,61),BackgroundColor3=Color3.fromRGB(34,20,29),
-  BackgroundTransparency=.10,BorderSizePixel=0
+  Name="NOVA_ThreatCompass",Visible=false,Active=false,BackgroundTransparency=1,
+  AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(.5,0,.5,87),
+  Size=UDim2.fromOffset(150,72),ZIndex=8
  },gui)
- corner(h.frame,9)
- h.border=obj("UIStroke",{Color=Color3.fromRGB(230,77,112),Thickness=1.5,Transparency=.12},h.frame)
- h.title=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(8,3),
-  Size=UDim2.new(1,-16,0,15),Font=Enum.Font.GothamBold,TextSize=10,
-  Text="ВОЗМОЖНАЯ УГРОЗА",TextColor3=Color3.fromRGB(255,154,182),
-  TextXAlignment=Enum.TextXAlignment.Left},h.frame)
- h.main=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(8,19),
-  Size=UDim2.new(1,-16,0,22),Font=Enum.Font.GothamBold,TextSize=14,
-  Text="",TextColor3=Color3.fromRGB(255,241,247),
-  TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},h.frame)
- h.info=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(8,41),
-  Size=UDim2.new(1,-16,0,15),Font=Enum.Font.Gotham,TextSize=10,
-  Text="",TextColor3=Color3.fromRGB(222,198,213),
-  TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},h.frame)
+ h.pointer=obj("Frame",{BackgroundTransparency=1,Active=false,AnchorPoint=Vector2.new(.5,.5),
+  Position=UDim2.new(.5,0,0,24),Size=UDim2.fromOffset(48,48),ZIndex=9},h.frame)
+ h.segments={}
+ for _,v in ipairs({{24,29,6,28,0},{15,15,6,24,45},{33,15,6,24,-45}}) do
+  local f=obj("Frame",{BackgroundColor3=colors.suspect,BorderSizePixel=0,Active=false,
+   AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(v[1],v[2]),
+   Size=UDim2.fromOffset(v[3],v[4]),Rotation=v[5],ZIndex=10},h.pointer)
+  corner(f,2)
+  obj("UIStroke",{Color=Color3.fromRGB(28,12,20),Thickness=2,Transparency=.08},f)
+  h.segments[#h.segments+1]=f
+ end
+ h.main=obj("TextLabel",{BackgroundTransparency=1,Position=UDim2.fromOffset(0,49),
+  Size=UDim2.new(1,0,0,20),Font=Enum.Font.GothamBold,TextSize=13,
+  Text="",TextColor3=colors.suspect,TextStrokeColor3=Color3.fromRGB(24,12,20),
+  TextStrokeTransparency=.12,ZIndex=10,Active=false},h.frame)
+ function h.draw()
+  local root,cam=getRoot(),workspace.CurrentCamera
+  local entry=h.entry
+  if not h.frame.Visible or not root or not cam or not entry or not entry.part.Parent then return end
+  local offset=entry.part.Position-root.Position
+  local right=Vector3.new(cam.CFrame.RightVector.X,0,cam.CFrame.RightVector.Z)
+  if right.Magnitude<.01 then return end
+  right=right.Unit
+  local forward=Vector3.new(right.Z,0,-right.X)
+  local delta=Vector3.new(offset.X,0,offset.Z)
+  h.pointer.Rotation=math.deg(math.atan2(delta:Dot(right),delta:Dot(forward)))
+  h.pointer.Visible=delta.Magnitude>1.5
+  local col=(entry.danger or entry.match) and colors.suspect or colors.unknown
+  for _,f in ipairs(h.segments) do f.BackgroundColor3=col end
+  h.main.TextColor3=col
+  h.main.Text=((entry.danger or entry.match) and "УГРОЗА" or "NPC?").."  •  "..math.floor(offset.Magnitude+.5).." st"
+ end
  function h.update()
   local root,hum=getRoot(),getHum()
-  local best,dist=nil,math.huge
+  local best,dist,score=nil,math.huge,math.huge
   if cfg.nearby and root and hum and hum.Health>0 then
    for _,entry in ipairs(npcCandidates) do
     if entry.model:IsDescendantOf(workspace) and entry.part:IsDescendantOf(entry.model)
         and not Players:GetPlayerFromCharacter(entry.model) then
      local npcHum=entry.model:FindFirstChildOfClass("Humanoid")
      if not npcHum or npcHum.Health>0 then
-      local d=(entry.part.Position-root.Position).Magnitude
-      if d<dist then best,dist=entry,d end
+      local delta=entry.part.Position-root.Position
+      local d=delta.Magnitude
+      if math.abs(delta.Y)<=12 and d<=(h.frame.Visible and 65 or 60) then
+       local rank=d+((entry.danger or entry.match) and 0 or 20)
+       if rank<score then best,dist,score=entry,d,rank end
+      end
      end
     end
    end
   end
-  -- Hysteresis prevents flickering when an NPC crosses the warning radius.
-  local visible=best~=nil and dist<=(h.frame.Visible and 42 or 35)
-  h.distance=visible and dist or math.huge
-  h.name=visible and best.model.Name or ""
-  h.target=visible and best.model or nil
-  h.frame.Visible=visible
-  h.frame.Position=UDim2.new(1,-9,0,cfg.lootGuide and 227 or 122)
-  if not visible then return end
-  local arrow=radarDirection(best.part.Position)
-  local directions={["↑"]="ВПЕРЕДИ",["↗"]="СПЕРЕДИ СПРАВА",["→"]="СПРАВА",
-   ["↘"]="СЗАДИ СПРАВА",["↓"]="СЗАДИ",["↙"]="СЗАДИ СЛЕВА",
-   ["←"]="СЛЕВА",["↖"]="СПЕРЕДИ СЛЕВА",["•"]="РЯДОМ"}
-  local urgent=dist<=15
-  h.title.Text=urgent and "ОЧЕНЬ БЛИЗКО" or "ВОЗМОЖНАЯ УГРОЗА"
-  h.main.Text=arrow.." "..(directions[arrow] or "РЯДОМ").."  ·  "..math.floor(dist+.5).." st"
-  h.main.TextSize=12
-  h.info.Text=(best.danger or best.match) and "Подозрительный NPC" or "NPC — не подтверждён"
-  h.border.Color=urgent and Color3.fromRGB(255,65,91) or Color3.fromRGB(230,133,91)
-  h.title.TextColor3=urgent and Color3.fromRGB(255,127,150) or Color3.fromRGB(255,190,152)
+  h.entry=best h.distance=dist h.name=best and best.model.Name or ""
+  h.target=best and best.model or nil
+  h.frame.Visible=best~=nil
+  h.draw()
  end
+ local last=0
+ con(RunService.RenderStepped:Connect(function()
+  local now=os.clock()
+  if now-last>=.033 then last=now h.draw() end
+ end))
 end
 local function scan()
  clearVisuals()
@@ -2468,8 +2485,10 @@ local function scan()
        not Players:GetPlayerFromCharacter(thing) then
     local hum=thing:FindFirstChildOfClass("Humanoid")
     local danger=hasAny(thing.Name,words.monster)
-    if (hum and hum.Health>0) or (danger and not hum) then
-     local part=partOf(thing)
+    local rig=thing:FindFirstChildOfClass("AnimationController")
+    local namedRoot=thing:FindFirstChild("HumanoidRootPart") or thing.PrimaryPart
+    if (hum and hum.Health>0) or (not hum and (danger or (rig and namedRoot))) then
+     local part=namedRoot or partOf(thing)
      if part then
       local matching=identityMatch(thing)
       suspects[#suspects+1]={
@@ -2643,23 +2662,24 @@ local originalLighting={
 local wasBright=false
 local originalSpeed=setmetatable({},{__mode="k"})
 -- Single-item local physics trial. No ownership changes, remotes or forced pickups.
-local bring={mode="off",armedAt=0,done=false,pending=nil}
+local bring={mode="off",nextTry=0,pending=nil,attempted=setmetatable({},{__mode="k"})}
 do
  local t=bring
  local function movable(entry,root)
   if not entry.verified or not entry.price or not entry.part or not entry.part.Parent
-     or not isWorldLoot(entry.part) then return end
+     or not isWorldLoot(entry.part) then return nil,"не проверен" end
   if entry.source and entry.source:IsA("ProximityPrompt") and not isLootPrompt(entry.source) then return end
   local part=entry.part.AssemblyRootPart
-  if not part or part.Anchored or not isWorldLoot(part) then return end
+  if not part or not isWorldLoot(part) then return nil,"нет физической детали" end
+  if part.Anchored then return nil,"закреплён" end
   local tool=entry.part:FindFirstAncestorOfClass("Tool")
   local scope=tool or entry.target
   if not scope or not scope:IsDescendantOf(workspace) then return end
-  if part~=scope and not part:IsDescendantOf(scope) then return end
+  if part~=scope and not part:IsDescendantOf(scope) then return nil,"связь вне модели" end
   if hasLiftAncestor(part) or liftZoneInside(part.Position,1) then return end
   if math.abs(part.Position.Y-root.Position.Y)>12 or (part.Position-root.Position).Magnitude>cfg.range then return end
   for _,linked in ipairs(part:GetConnectedParts(true)) do
-   if linked.Anchored or (linked~=scope and not linked:IsDescendantOf(scope)) then return end
+   if linked.Anchored or (linked~=scope and not linked:IsDescendantOf(scope)) then return nil,"связь с картой" end
   end
   return part
  end
@@ -2668,7 +2688,10 @@ do
   params.RespectCanCollide=true
   local pos
   if mode=="player" then
-   pos=root.Position+root.CFrame.LookVector*4
+   local look=root.CFrame.LookVector
+   local flat=Vector3.new(look.X,0,look.Z)
+   if flat.Magnitude<.1 then flat=Vector3.new(0,0,-1) end
+   pos=root.Position+flat.Unit*3
    params.FilterType=Enum.RaycastFilterType.Exclude
    params.FilterDescendantsInstances={char}
   else
@@ -2691,57 +2714,59 @@ do
   if mode=="lift" and not liftZoneInside(hit.Position,0) then return end
   return hit.Position
  end
+ local function report(message)
+  lootArrow.bringReport=message
+  if t.lastReport~=message then
+   t.lastReport=message setStatus("AutoBring: "..message,8)
+  end
+ end
  function t.update()
   local mode=cfg.bringMode
   local now=os.clock()
   if mode~=t.mode then
-   t.mode=mode t.armedAt=now t.done=false t.pending=nil
+   t.mode=mode t.nextTry=now t.pending=nil t.lastReport=nil
+   table.clear(t.attempted)
   end
   if mode=="off" then return end
   if t.pending then
    local p=t.pending
-   if now-p.at<1.6 then return end
-   t.pending=nil
+   if now-p.at<2 then return end
+   t.pending=nil t.nextTry=now+3
    if p.part.Parent and isWorldLoot(p.part) and (p.part.Position-p.goal).Magnitude<=5 then
-    setStatus("AutoBring: предмет остался рядом. Проверь квоту / подбор.",10)
+    report("рядом: "..p.name.." (квота не проверена)")
    else
-    setStatus("AutoBring: перемещение не подтверждено сервером.",10)
+    report("не подтверждено: "..p.name.." (исчез или вернулся)")
    end
-   cfg.bringMode="off" redrawToggles()
    return
   end
-  if t.done or now-t.armedAt<1.2 or os.clock()-lootRadarUpdated>5 then return end
+  if now<t.nextTry or now-lootRadarUpdated>5 then return end
+  t.nextTry=now+3
   local root,char,hum=getRoot(),getChar(),getHum()
   if not root or not char or not hum or hum.Health<=0 then return end
   local goal=destination(mode,root,char)
-  if not goal then
-   t.done=true cfg.bringMode="off" redrawToggles()
-   setStatus("AutoBring: безопасная точка не найдена.",8)
-   return
-  end
+  if not goal then report("нет безопасной точки назначения") return end
   local best,bestPart=nil,nil
+  local rejected={}
   for _,entry in ipairs(latestLootCandidates) do
-   local part=movable(entry,root)
-   if part and (not best or entry.price>best.price) then best,bestPart=entry,part end
+   local part,reason=movable(entry,root)
+   if part then
+    if not t.attempted[part] and (part.Position-goal).Magnitude>5 and
+       (not best or entry.price>best.price) then best,bestPart=entry,part end
+   elseif reason then rejected[reason]=(rejected[reason] or 0)+1 end
   end
-  t.done=true
   if not bestPart then
-   cfg.bringMode="off" redrawToggles()
-   setStatus("AutoBring: нет подходящего подвижного лута.",8)
+   local reasons={}
+   for reason,n in pairs(rejected) do reasons[#reasons+1]=reason..":"..n end
+   table.sort(reasons)
+   report("нет нового подвижного лута"..(#reasons>0 and (" | "..table.concat(reasons,", ")) or ""))
    return
   end
-  local h=math.max(1.5,bestPart.Size.Magnitude*.5+.4)
-  goal=goal+Vector3.new(0,h,0)
-  local ok=pcall(function()
-   bestPart.CFrame=CFrame.new(goal)*bestPart.CFrame.Rotation
-  end)
-  if not ok then
-   cfg.bringMode="off" redrawToggles()
-   setStatus("AutoBring: перемещение недоступно.",8)
-   return
-  end
-  t.pending={part=bestPart,goal=goal,at=now}
-  setStatus("AutoBring: тест "..tostring(best.name),5)
+  t.attempted[bestPart]=true
+  goal=goal+Vector3.new(0,math.max(1.5,bestPart.Size.Magnitude*.5+.4),0)
+  local ok=pcall(function()bestPart.CFrame=CFrame.new(goal)*bestPart.CFrame.Rotation end)
+  if not ok then report("перемещение недоступно: "..tostring(best.name)) return end
+  t.pending={part=bestPart,goal=goal,at=now,name=tostring(best.name)}
+  report("тест: "..tostring(best.name))
  end
 end
 local function updatePlayerEffects()
@@ -2830,7 +2855,7 @@ task.spawn(function()
    mascotUI.draw()
    if now>debugUntil then
     local warn=threatHud.frame.Visible and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
-      "Угроза: конкретный скинволкер не подтверждён"
+      "Угрозы в зоне детектора не найдены"
     local root=getRoot()
      local paused=cfg.collect and cfg.protectElevator and root and liftZoneInside(root.Position,2)
      statusLine.Text=string.format("NOVA ACTIVE  |  NPC %d  |  ЛУТ %d  |  СБОР %d\n%s",
@@ -2842,4 +2867,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.12.3 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.12.4 TEST launched; PlaceId:",game.PlaceId)
