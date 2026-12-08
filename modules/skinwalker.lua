@@ -871,7 +871,7 @@ local function autoCollect()
  local root=getRoot()
  if not root then return end
  local now=os.clock()
- if cfg.protectElevator and liftZoneInside(root.Position,2) then
+ if (cfg.protectElevator or cfg.autoDrop) and liftZoneInside(root.Position,2) then
   liftSkipped=liftSkipped+1
   return -- safe when standing in an identified elevator zone
  end
@@ -881,12 +881,12 @@ local function autoCollect()
    if activated>=4 then break end
    if p.Parent and p.Enabled and isLootPrompt(p) and
       now-(promptTimes[p] or -100)>3 and
-      (not cfg.protectElevator or not hasLiftAncestor(p.Parent)) then
+      (not (cfg.protectElevator or cfg.autoDrop) or not hasLiftAncestor(p.Parent)) then
     local pos=interactionPos(p)
     if pos then
      local range=math.min(p.MaxActivationDistance or 10,13)
      if range>0 and interactionDistance(p,root)<=range+.75 and
-        (not cfg.protectElevator or not liftZoneInside(pos,1)) then
+        (not (cfg.protectElevator or cfg.autoDrop) or not liftZoneInside(pos,1)) then
       promptTimes[p]=now
       local ok=pcall(fireproximityprompt,p)
       if ok then counts.picked=counts.picked+1 activated=activated+1 end
@@ -901,12 +901,12 @@ local function autoCollect()
    if activated>=4 then break end
    if click.Parent and isLootClick(click) and
       now-(clickTimes[click] or -100)>3 and
-      (not cfg.protectElevator or not hasLiftAncestor(click.Parent)) then
+      (not (cfg.protectElevator or cfg.autoDrop) or not hasLiftAncestor(click.Parent)) then
     local pos=interactionPos(click)
     if pos then
      local range=math.min(click.MaxActivationDistance or 10,13)
      if range>0 and interactionDistance(click,root)<=range+.75 and
-        (not cfg.protectElevator or not liftZoneInside(pos,1)) then
+        (not (cfg.protectElevator or cfg.autoDrop) or not liftZoneInside(pos,1)) then
       clickTimes[click]=now
       local ok=pcall(fireclickdetector,click)
       if ok then counts.picked=counts.picked+1 activated=activated+1 end
@@ -1141,7 +1141,7 @@ local function tryElevatorDrop()
   task.wait(.35)
   if not active then return end
   local confirmed=item and ch and bag and
-    item.Parent~=ch and item.Parent~=bag and item.Parent~=nil
+    item.Parent~=ch and item.Parent~=bag
   if confirmed then
    dropConfirmed=dropConfirmed+1
    dropState="Сброшено: "..item.Name
@@ -1231,6 +1231,7 @@ env.NOVA_SKINWALKER_STOP=stop
 task.spawn(function()
  local lastScan=-100
  local lastCollect=-100
+ local lastDrop=-100
  local lastEffects=-100
  while active do
   local ok,err=pcall(function()
@@ -1242,6 +1243,10 @@ task.spawn(function()
    if now-lastCollect>1.3 then
     lastCollect=now
     autoCollect()
+   end
+   if now-lastDrop>1 then
+    lastDrop=now
+    tryElevatorDrop()
    end
    if now-lastEffects>.8 then
     lastEffects=now
@@ -1263,10 +1268,13 @@ task.spawn(function()
     local warn=nearest<=35 and ("РЯДОМ NPC: "..nearestName.." ("..math.floor(nearest).." st)") or
       "Угроза: конкретный скинволкер не подтверждён"
     local root=getRoot()
-     local paused=cfg.protectElevator and root and liftZoneInside(root.Position,2)
-     statusLine.Text=string.format("NPC: %d | копии: %d | лут: %d\nСбор: %d | лифт: %d | зон: %d\n%s",
-      counts.npcs,counts.copies,counts.loot,counts.picked,counts.elevator,#liftZones,
-      paused and "АВТОСБОР: ПАУЗА В ЛИФТЕ" or warn)
+     local paused=(cfg.protectElevator or cfg.autoDrop) and root and
+      liftZoneInside(root.Position,2)
+     local state=cfg.autoDrop and ("Дроп: "..dropState) or
+      (paused and "АВТОСБОР: ПАУЗА В ЛИФТЕ" or warn)
+     statusLine.Text=string.format("NPC: %d | копии: %d | лут: %d\nСбор: %d | лифт: %d | дроп: %d/%d\n%s",
+      counts.npcs,counts.copies,counts.loot,counts.picked,counts.elevator,
+      dropConfirmed,dropAttempts,state)
    end
   end)
   if not ok then setStatus("NOVA ошибка: "..tostring(err):sub(1,140),6) end
