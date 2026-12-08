@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.8 SAFE (four-tab compact redesign, no virtual PC input)
+-- NOVA SKINWALKER v0.8.2 SAFE (clear legacy GUI + verified refreshing)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -12,7 +12,16 @@ local env=(type(getgenv)=="function" and getgenv()) or _G
 if type(env.NOVA_SKINWALKER_STOP)=="function" then
  pcall(env.NOVA_SKINWALKER_STOP)
 end
+-- Remove orphaned legacy panels (7.1/8.0 etc.) even if executor env changed.
+local playerGui=player:WaitForChild("PlayerGui")
+for _,legacy in ipairs(playerGui:GetChildren()) do
+ if legacy:IsA("ScreenGui") and legacy.Name:sub(1,15)=="NOVA_SKINWALKER" then
+  pcall(function() legacy:Destroy() end)
+ end
+end
 local active=true
+local NOVA_VERSION="v0.8.2 SAFE"
+env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
 local highlightsShown=0
@@ -27,7 +36,7 @@ local clickTimes={}
 local lastBestLoot=nil
 local latestLootCandidates={}
 local liftZones={}
-local manualLiftCenter=nil
+local manualLiftCenter=typeof(env.NOVA_SKINWALKER_LIFT_POSITION)=="Vector3" and env.NOVA_SKINWALKER_LIFT_POSITION or nil
 local liftSkipped=0
 local statusLine
 local debugUntil=0
@@ -35,6 +44,15 @@ local cfg={
  monster=true,loot=true,topLoot=true,elevator=true,players=false,nearby=true,labels=false,
  collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
 }
+-- Keep toggles when the menu refreshes within the same Roblox session.
+local previousCfg=env.NOVA_SKINWALKER_CFG
+if type(previousCfg)=="table" then
+ for key,defaultValue in pairs(cfg) do
+  local value=previousCfg[key]
+  if type(value)==type(defaultValue) then cfg[key]=value end
+ end
+end
+env.NOVA_SKINWALKER_CFG=cfg
 local counts={npcs=0,copies=0,monsters=0,loot=0,elevator=0,players=0,picked=0}
 local colors={
  suspect=Color3.fromRGB(255,87,108),
@@ -289,7 +307,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V08_TABS",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V082_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -309,13 +327,13 @@ local header=obj("Frame",{
  Position=UDim2.fromOffset(8,5),Active=true
 },panel)
 obj("TextLabel",{
- BackgroundTransparency=1,Size=UDim2.new(1,-62,0,21),Position=UDim2.fromOffset(5,0),
+ BackgroundTransparency=1,Size=UDim2.new(1,-96,0,21),Position=UDim2.fromOffset(5,0),
  Font=Enum.Font.GothamBold,Text="NOVA / SKINWALKER",TextColor3=Color3.fromRGB(253,242,245),
- TextSize=13,TextXAlignment=Enum.TextXAlignment.Left
+ TextSize=12,TextXAlignment=Enum.TextXAlignment.Left
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8.2 SAFE",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -338,6 +356,45 @@ local function headButton(text,offset,fn)
 end
 headButton("—",-55,function() panel.Visible=false openButton.Visible=true end)
 headButton("×",-28,function() if stop then stop() end end)
+-- Refresh the script IN THE SAME GAME, without recopying a new URL to Android.
+headButton("↻",-82,function()
+ if env.NOVA_SKINWALKER_REFRESHING then
+  setStatus("NOVA уже проверяет обновление",5)
+  return
+ end
+ env.NOVA_SKINWALKER_REFRESHING=true
+ setStatus("Проверяю обновление NOVA...",10)
+ task.spawn(function()
+  local ok,err=pcall(function()
+   local nonce=tostring(os.time()).."_"..tostring(math.random(100000,999999))
+   local url="https://raw.githubusercontent.com/Trotilov/nova-hub/main/modules/skinwalker.lua?refresh="..nonce
+   local src=game:HttpGet(url,true)
+   if type(src)~="string" or not src:find("-- NOVA SKINWALKER",1,true) then
+    error("GitHub вернул неожиданные данные")
+   end
+   local version=src:match('local NOVA_VERSION="([^"]+)"')
+   if not version then error("Невозможно определить версию NOVA") end
+   local function score(v)
+    local major,minor,patch=v:match("v(%d+)%.(%d+)%.(%d+)")
+    if not major then return 0 end
+    return tonumber(major)*1000000+tonumber(minor)*1000+tonumber(patch)
+   end
+   if score(version)<score(NOVA_VERSION) then
+    error("Кеш дал старую версию "..version..". Не запускаю.")
+   end
+   if version==NOVA_VERSION then
+    setStatus("NOVA "..version.." — уже актуальна",8)
+    return
+   end
+   local fn,compileErr=loadstring(src)
+   if type(fn)~="function" then error("Ошибка загрузки: "..tostring(compileErr)) end
+   -- The new module closes the old menu via NOVA_SKINWALKER_STOP.
+   fn()
+  end)
+  env.NOVA_SKINWALKER_REFRESHING=false
+  if not ok and active then setStatus("Обновление не удалось: "..tostring(err):sub(1,110),12) end
+ end)
+end)
 
 -- Drag the collapsed button directly with a finger; tap without dragging to reopen.
 local collapsedInput=nil
@@ -562,15 +619,17 @@ toggle("Автоподбор лута","collect")
 toggle("Не собирать в зоне лифта","protectElevator")
 section("ЛИФТ")
 local manualLiftButton
-manualLiftButton=row("Запомнить зону лифта здесь",function()
+manualLiftButton=row(manualLiftCenter and "Убрать ручную зону лифта" or "Запомнить зону лифта здесь",function()
  if manualLiftCenter then
   manualLiftCenter=nil
+  env.NOVA_SKINWALKER_LIFT_POSITION=nil
   manualLiftButton.Text="  Запомнить зону лифта здесь"
   setStatus("Ручная зона лифта очищена",5)
  else
   local root=getRoot()
   if not root then setStatus("Персонаж не найден",5) return end
   manualLiftCenter=root.Position
+  env.NOVA_SKINWALKER_LIFT_POSITION=manualLiftCenter
   manualLiftButton.Text="  Убрать ручную зону лифта"
   setStatus("Лифт отмечен: защита подбора в радиусе 16 studs",7)
  end
@@ -1101,4 +1160,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.8 SAFE tabs launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.8.2 SAFE launched; PlaceId:",game.PlaceId)
