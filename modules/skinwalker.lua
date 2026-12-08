@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.8.2 SAFE (clear legacy GUI + verified refreshing)
+-- NOVA SKINWALKER v0.9.0 SAFE (value scanner 2.0, guided item radar)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -20,7 +20,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.8.2 SAFE"
+local NOVA_VERSION="v0.9.0 SAFE"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -35,13 +35,18 @@ local clickDetectors={}
 local clickTimes={}
 local lastBestLoot=nil
 local latestLootCandidates={}
+local lootRadarTarget=nil
+local lootRadarPriced=0
+local lootRadarFloor=0
+local lootRadarUncertain=0
+local lootRadarUpdated=0
 local liftZones={}
 local manualLiftCenter=typeof(env.NOVA_SKINWALKER_LIFT_POSITION)=="Vector3" and env.NOVA_SKINWALKER_LIFT_POSITION or nil
 local liftSkipped=0
 local statusLine
 local debugUntil=0
 local cfg={
- monster=true,loot=true,topLoot=true,elevator=true,players=false,nearby=true,labels=false,
+ monster=true,loot=true,topLoot=true,lootGuide=true,guideMode="price",elevator=true,players=false,nearby=true,labels=false,
  collect=false,protectElevator=true,fullbright=false,speed=false,speedValue=24,range=100
 }
 -- Keep toggles when the menu refreshes within the same Roblox session.
@@ -130,7 +135,27 @@ local function isLootPrompt(p)
 end
 
 -- Only compare prices that the game actually replicates to the client.
-local priceKeys={"SellValue","SellPrice","LootValue","ItemValue","Worth","Price","CashValue","MoneyValue","Value"}
+local priceKeys={"SellValue","SellPrice","LootValue","ItemValue","Worth","Price",
+ "CashValue","MoneyValue","Value","ScrapValue","SellAmount","ItemPrice","SellFor"}
+local normalizedPriceKeys={}
+for _,key in ipairs(priceKeys) do
+ normalizedPriceKeys[key:lower():gsub("[^%w]","")]=true
+end
+local negativeItemNames={"elevator","lift","door","button","switch","lever","shop","store",
+ "terminal","control","lamp","light","chair","wall","floor","ceiling","furniture",
+ "desk","table","shelf","counter","window","cabinet","bed","bedframe",
+ "лифт","двер","кнопк","рычаг","магазин","стол","полк","стен","потол"}
+local function isStaticFurniture(name)
+ return hasAny(name,negativeItemNames)
+end
+local function lootFlag(node)
+ if not node then return false end
+ for _,key in ipairs({"IsLoot","Loot","IsValuable","Valuable","Pickup",
+                      "Collectible","IsItem","Sellable","CanPickup"}) do
+  if node:GetAttribute(key)==true then return true end
+ end
+ return false
+end
 local function validPrice(v)
  if type(v)=="string" then
   v=v:gsub(",",""):gsub("%s",""):gsub("%$","")
@@ -139,29 +164,56 @@ local function validPrice(v)
  if type(v)=="number" and v==v and v>0 and v<1e12 then return v end
  return nil
 end
+local function priceValueFor(node,key)
+ local v=validPrice(node:GetAttribute(key))
+ if v then return v end
+ local child=node:FindFirstChild(key)
+ if child and child:IsA("ValueBase") then
+  local ok,value=pcall(function()return child.Value end)
+  if ok then return validPrice(value) end
+ end
+ return nil
+end
 local function directPrice(node)
  if not node then return nil end
  for _,key in ipairs(priceKeys) do
-  local x=validPrice(node:GetAttribute(key))
-  if x then return x end
-  local child=node:FindFirstChild(key)
-  if child and child:IsA("ValueBase") then
+  local value=priceValueFor(node,key)
+  if value then return value end
+ end
+ -- Support common casing conventions: sell_value, sellValue, Sell Price.
+ for key,value in pairs(node:GetAttributes()) do
+  if normalizedPriceKeys[tostring(key):lower():gsub("[^%w]","")] then
+   local amount=validPrice(value)
+   if amount then return amount end
+  end
+ end
+ for _,child in ipairs(node:GetChildren()) do
+  if child:IsA("ValueBase") and
+     normalizedPriceKeys[child.Name:lower():gsub("[^%w]","")] then
    local ok,value=pcall(function()return child.Value end)
    if ok then
-    local v=validPrice(value)
-    if v then return v end
+    local amount=validPrice(value)
+    if amount then return amount end
    end
   end
  end
- local folder=node:FindFirstChild("Stats") or node:FindFirstChild("Data") or node:FindFirstChild("Values")
- if folder then
-  for _,key in ipairs(priceKeys) do
-   local child=folder:FindFirstChild(key)
-   if child and child:IsA("ValueBase") then
-    local ok,value=pcall(function()return child.Value end)
-    if ok then
-     local v=validPrice(value)
-     if v then return v end
+ for _,folderName in ipairs({"Stats","Data","Values","ItemData","Info"}) do
+  local folder=node:FindFirstChild(folderName)
+  if folder then
+   for _,child in ipairs(folder:GetChildren()) do
+    if child:IsA("ValueBase") and
+       normalizedPriceKeys[child.Name:lower():gsub("[^%w]","")] then
+     local ok,value=pcall(function()return child.Value end)
+     if ok then
+      local amount=validPrice(value)
+      if amount then return amount end
+     end
+    end
+   end
+   for key,value in pairs(folder:GetAttributes()) do
+    if normalizedPriceKeys[tostring(key):lower():gsub("[^%w]","")] then
+     local amount=validPrice(value)
+     if amount then return amount end
     end
    end
   end
@@ -172,8 +224,10 @@ local function itemPrice(item)
  local node=item
  for i=1,4 do
   if not node or node==workspace then break end
-  local v=directPrice(node)
-  if v then return v end
+  -- Do not accidentally read the price from a shop, chest or room ancestor.
+  if node~=item and isStaticFurniture(node.Name) then break end
+  local price=directPrice(node)
+  if price then return price end
   node=node.Parent
  end
  return nil
@@ -307,7 +361,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V082_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V090_SAFE",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
@@ -333,7 +387,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  BackgroundTransparency=1,Size=UDim2.new(1,-65,0,12),Position=UDim2.fromOffset(5,20),
- Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.8.2 SAFE",TextSize=10,
+ Font=Enum.Font.Gotham,Text="KAJA Survivals  ·  v0.9.0 SAFE",TextSize=10,
  TextColor3=Color3.fromRGB(242,101,124),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -1160,4 +1214,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.8.2 SAFE launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.9.0 SAFE launched; PlaceId:",game.PlaceId)
