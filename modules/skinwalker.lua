@@ -1,4 +1,4 @@
--- NOVA SKINWALKER v0.10.6 TEST (12 mascot expressions; UI only)
+-- NOVA SKINWALKER v0.10.7 TEST (original neon skin, top mascots; UI only)
 -- DON'T TRUST YOUR FRIENDS [SKINWALKER] (KAJA Survivals)
 -- Static build: game object names and server behavior require live testing.
 -- Never treats an unverified NPC as a confirmed skinwalker.
@@ -21,7 +21,7 @@ for _,legacy in ipairs(playerGui:GetChildren()) do
  end
 end
 local active=true
-local NOVA_VERSION="v0.10.6 TEST"
+local NOVA_VERSION="v0.10.7 TEST"
 env.NOVA_SKINWALKER_VERSION=NOVA_VERSION
 local links={}
 local visuals={}
@@ -441,7 +441,7 @@ local function setStatus(s,hold)
  end
 end
 local gui=obj("ScreenGui",{
- Name="NOVA_SKINWALKER_V0106_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
+ Name="NOVA_SKINWALKER_V0107_TEST",ResetOnSpawn=false,IgnoreGuiInset=true,
  DisplayOrder=1250,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 },player:WaitForChild("PlayerGui"))
 -- One original, full-color RGBA atlas. UI images only, no game-state changes.
@@ -449,8 +449,8 @@ local art={uri=nil,loading=false,status="ожидание",widgets={},keys=setme
  rects={
  nova_idle={0,0,198,168},nova_alert={212,0,184,167},
  lir_idle={0,180,188,165},lir_happy={212,180,200,168},
- hero={440,58,317,143},panel={800,10,177,229},row={432,251,276,44},
- chip={746,321,135,34},nav={432,325,137,31},logo={0,360,190,128},
+ hero={420,0,359,232},panel={790,0,198,249},row={420,240,300,68},
+ chip={735,310,158,56},nav={735,310,158,56},logo={0,360,190,128},
  nova_tag={210,360,129,54},lir_tag={350,360,125,54},
  stripe={490,390,148,36},paw={660,390,47,50},cheese={720,390,72,68},
  cat_icon={810,390,61,44},mouse_icon={880,390,61,42},
@@ -475,7 +475,8 @@ function art.paint(parent,key,props)
  local p={Name="NOVA_art_"..key,BackgroundTransparency=1,BorderSizePixel=0,
   Active=false,Image="",Size=UDim2.fromScale(1,1),ZIndex=1,ScaleType=Enum.ScaleType.Fit}
  local surface=key=="panel" or key=="row" or key=="chip" or key=="nav" or key=="hero"
- if surface then p.ScaleType=Enum.ScaleType.Crop end
+ -- Preserve the complete decorative border; only surface backgrounds stretch.
+ if surface then p.ScaleType=Enum.ScaleType.Stretch end
  for k,v in pairs(props or {}) do p[k]=v end
  local image=art.bind(obj("ImageLabel",p,parent),key)
  if surface then corner(image,key=="panel" and 12 or 6) end
@@ -532,7 +533,7 @@ function art.load(force)
 end
 local W,H=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 850,
  workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 500
-local panelH=458
+local panelH=472
 local panelW=326
 local panelScale=math.min(1,math.max(.55,(H-24)/panelH),math.max(.55,(W-24)/panelW))
 local panel=obj("Frame",{
@@ -542,7 +543,7 @@ local panel=obj("Frame",{
 },gui)
 corner(panel,12)
 obj("UIScale",{Scale=panelScale},panel)
-art.paint(panel,"panel",{ImageTransparency=.10})
+art.paint(panel,"panel",{ImageTransparency=.08})
 obj("UIStroke",{
  Color=Color3.fromRGB(248,52,102),Thickness=1.5,Transparency=.06
 },panel)
@@ -558,7 +559,7 @@ obj("TextLabel",{
 },header)
 obj("TextLabel",{
  ZIndex=2,BackgroundTransparency=1,Size=UDim2.new(1,-132,0,12),Position=UDim2.fromOffset(43,20),
- Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.6",TextSize=9,
+ Font=Enum.Font.Gotham,Text="SKINWALKER  /  v0.10.7",TextSize=9,
  TextColor3=Color3.fromRGB(218,139,163),TextXAlignment=Enum.TextXAlignment.Left
 },header)
 local openButton=obj("TextButton",{
@@ -689,7 +690,7 @@ art.paint(backButton,"nav")
 art.textMirror(backButton)
 local pageHost=obj("Frame",{
  ZIndex=2,BackgroundTransparency=1,ClipsDescendants=true,
- Position=UDim2.fromOffset(8,66),Size=UDim2.new(1,-16,1,cfg.mascots and -208 or -104)
+ Position=UDim2.fromOffset(8,cfg.mascots and 184 or 66),Size=UDim2.new(1,-16,1,cfg.mascots and -222 or -104)
 },panel)
 local function makePage(name)
  local sc=obj("ScrollingFrame",{
@@ -735,7 +736,7 @@ local function showPage(name)
   b.Visible=name~="advanced"
   b.BackgroundColor3=key==name and Color3.fromRGB(168,25,69) or Color3.fromRGB(35,18,29)
   b.TextColor3=key==name and Color3.fromRGB(255,250,252) or Color3.fromRGB(217,201,211)
-  if art.nav[key] then art.nav[key].ImageTransparency=key==name and .78 or .20 end
+  if art.nav[key] then art.nav[key].ImageTransparency=key==name and .45 or .04 end
  end
  pages[name].CanvasPosition=Vector2.new(0,0)
  redrawToggles()
@@ -753,7 +754,7 @@ do
   art.nav[key]=art.paint(b,"nav")
   art.paint(b,key,{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(18,14),ZIndex=2,ScaleType=Enum.ScaleType.Fit})
   art.textMirror(b,{Position=UDim2.fromOffset(22,0),Size=UDim2.new(1,-25,1,0)})
-  obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(170,46,87),Thickness=1,Transparency=.5},b)
+  obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(170,46,87),Thickness=1,Transparency=.8},b)
   tabButtons[key]=b
   con(b.MouseButton1Click:Connect(function()showPage(key)end))
  end
@@ -872,7 +873,7 @@ local function row(label,click)
  corner(b,7)
  art.paint(b,"row")
  art.textMirror(b)
- obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(140,46,78),Thickness=1,Transparency=.65},b)
+ obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(140,46,78),Thickness=1,Transparency=.82},b)
  con(b.MouseButton1Click:Connect(function()
   local ok,err=pcall(click)
   if not ok then setStatus("Ошибка: "..tostring(err):sub(1,150),8) end
@@ -927,7 +928,7 @@ local function modeRow(label,states)
   chip.BackgroundColor3=state and state.off and Color3.fromRGB(48,38,47)
    or state and state.warning and Color3.fromRGB(91,48,37)
    or Color3.fromRGB(148,24,65)
-  chipArt.ImageTransparency=state and state.off and .35 or .82
+  chipArt.ImageTransparency=state and state.off and .08 or state and state.warning and .55 or .45
  end
  b=row("",function()
   local index=current()
@@ -948,7 +949,7 @@ local function modeRow(label,states)
  corner(chip,6)
  chipArt=art.paint(chip,"chip")
  chipText=art.textMirror(chip)
- obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(235,59,107),Thickness=1,Transparency=.55},chip)
+ obj("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=Color3.fromRGB(235,59,107),Thickness=1,Transparency=.8},chip)
  toggleViews[label]=toggleViews[label] or {}
  table.insert(toggleViews[label],draw)
  draw()
@@ -965,22 +966,22 @@ local mascotUI={status="не загружены",ready=false,loading=false,alert
 do
  local m=mascotUI
  m.card=obj("Frame",{Name="Mascots",Visible=cfg.mascots,ZIndex=2,
-  Position=UDim2.new(0,8,1,-138),Size=UDim2.new(1,-16,0,100),
+  Position=UDim2.fromOffset(8,66),Size=UDim2.new(1,-16,0,114),
   BackgroundColor3=Color3.fromRGB(25,16,24),BorderSizePixel=0,ClipsDescendants=true},panel)
  corner(m.card,8)
- art.paint(m.card,"hero",{ImageTransparency=.28})
- obj("UIStroke",{Color=Color3.fromRGB(183,54,94),Thickness=1,Transparency=.32},m.card)
- art.paint(m.card,"paw",{Position=UDim2.fromOffset(12,48),Size=UDim2.fromOffset(17,18),ImageTransparency=.30})
- art.paint(m.card,"cheese",{Position=UDim2.new(1,-29,0,48),Size=UDim2.fromOffset(18,17)})
+ art.paint(m.card,"hero",{ImageTransparency=.05})
+ obj("UIStroke",{Color=Color3.fromRGB(183,54,94),Thickness=1,Transparency=.78},m.card)
+ art.paint(m.card,"paw",{Position=UDim2.fromOffset(12,56),Size=UDim2.fromOffset(17,18),ImageTransparency=.30})
+ art.paint(m.card,"cheese",{Position=UDim2.new(1,-29,0,56),Size=UDim2.fromOffset(18,17)})
  local function makeMascot(name,index,color,key,tagKey)
   local holder=obj("Frame",{ZIndex=2,Size=UDim2.new(.5,-3,1,0),Position=UDim2.new(index*.5,2,0,0),
    BackgroundTransparency=1},m.card)
   local pic=obj("ImageButton",{Name=name,BackgroundTransparency=1,AutoButtonColor=false,
-   ZIndex=2,Size=UDim2.fromOffset(76,76),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,0),
+   ZIndex=2,Size=UDim2.fromOffset(92,92),AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,0),
    Image="",ScaleType=Enum.ScaleType.Stretch},holder)
   art.select(pic,key)
   local tag=obj("TextLabel",{BackgroundColor3=Color3.fromRGB(48,17,32),BackgroundTransparency=.3,BorderSizePixel=0,
-   AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,76),Size=UDim2.fromOffset(58,23),ZIndex=3,
+   AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,90),Size=UDim2.fromOffset(63,23),ZIndex=3,
    Text=name,Font=Enum.Font.GothamMedium,TextSize=10,TextColor3=color},holder)
   corner(tag,5)
   local tagArt=art.paint(tag,tagKey,{ZIndex=2,ScaleType=Enum.ScaleType.Fit})
@@ -1036,18 +1037,19 @@ do
    local offset=Vector2.new(col*168,row*168)
    if pic.ImageRectOffset~=offset then pic.ImageRectOffset=offset end
    pic.ImageRectSize=Vector2.new(168,168)
-   pic.Size=UDim2.fromOffset(76,76)
+   pic.Size=UDim2.fromOffset(92,92)
    art.keys[pic]=nil
   else
    if art.uri and pic.Image~=art.uri then pic.Image=art.uri end
    art.select(pic,oldKey)
    local rect=art.rects[oldKey]
-   pic.Size=UDim2.fromOffset(74*rect[3]/rect[4],74)
+   pic.Size=UDim2.fromOffset(88*rect[3]/rect[4],88)
   end
  end
  function m.draw()
   m.card.Visible=cfg.mascots
-  pageHost.Size=UDim2.new(1,-16,1,cfg.mascots and -208 or -104)
+  pageHost.Position=UDim2.fromOffset(8,cfg.mascots and 184 or 66)
+  pageHost.Size=UDim2.new(1,-16,1,cfg.mascots and -222 or -104)
   m.loading=art.loading or m.assetLoading
   m.ready=m.uri~=nil or art.uri~=nil
   m.status=m.assetStatus
@@ -2013,4 +2015,4 @@ task.spawn(function()
   task.wait(.38)
  end
 end)
-print("[NOVA SKINWALKER] v0.10.6 TEST launched; PlaceId:",game.PlaceId)
+print("[NOVA SKINWALKER] v0.10.7 TEST launched; PlaceId:",game.PlaceId)
