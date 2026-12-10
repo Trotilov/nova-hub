@@ -1,4 +1,4 @@
--- NOVA // UPGRADE | field test 0.1
+-- NOVA // UPGRADE | field test 0.2
 -- Client-side tools. No guessed game-specific RemoteEvent calls.
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -21,6 +21,11 @@ local marks, saved, offsets = {}, {}, {}
 local toolConnections = {}
 local watchedTool
 local lastRaw, lastOut, smoothPos, smoothOffset, lastRoot
+local lastCam, smoothRot
+local fpsCount, fpsTime, fpsRate = 0,0,0
+local playerModels = {}
+local modelScanAt = 0
+local swingCount, touchCount = 0,0
 local lastSwing, lastTouch = 0,0
 local function connect(signal,fn)
     local c=signal:Connect(fn)
@@ -54,7 +59,7 @@ round(panel,13)
 new("UIStroke",panel,{Color=C.red,Transparency=.3})
 local header=new("Frame",panel,{Size=UDim2.new(1,0,0,48),BackgroundColor3=C.panel,Active=true})
 label(header,"NOVA // UPGRADE",16,UDim2.fromOffset(12,5),UDim2.fromOffset(193,22),C.red).Font=Enum.Font.GothamBold
-label(header,"BUILD 01  /  FIELD TEST",10,UDim2.fromOffset(12,26),UDim2.fromOffset(193,15),C.muted)
+label(header,"BUILD 02  /  DIAGNOSTIC",10,UDim2.fromOffset(12,26),UDim2.fromOffset(193,15),C.muted)
 local hide=button(header,"–",UDim2.new(1,-64,0,10),UDim2.fromOffset(25,27))
 local close=button(header,"×",UDim2.new(1,-33,0,10),UDim2.fromOffset(25,27))
 local mini=button(gui,"N /",panel.Position,UDim2.fromOffset(53,42))
@@ -86,7 +91,8 @@ local function drag(handle,object)
         if not token then return end
         if i==token or (token.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement) then
             local d=i.Position-start
-            local size=gui.AbsoluteSize
+            local cam=W.CurrentCamera
+            local size=cam and cam.ViewportSize or Vector2.new(800,500)
             if size.X<=0 or size.Y<=0 then return end
             object.Position=UDim2.fromOffset(math.clamp(base.X.Offset+d.X,0,math.max(0,size.X-object.AbsoluteSize.X)),math.clamp(base.Y.Offset+d.Y,0,math.max(0,size.Y-object.AbsoluteSize.Y)))
         end
@@ -97,11 +103,39 @@ drag(header,panel); drag(mini,mini)
 connect(hide.Activated,function() mini.Position=panel.Position; panel.Visible=false; mini.Visible=true end)
 connect(mini.Activated,function() if not mini.Visible then return end; panel.Position=mini.Position; mini.Visible=false; panel.Visible=true end)
 
+local function rootOf(c)
+    if not c or not c:IsA("Model") then return nil end
+    for _,name in ipairs({"HumanoidRootPart","RootPart","Torso","UpperTorso","Head"}) do
+        local part=c:FindFirstChild(name,true)
+        if part and part:IsA("BasePart") then return part end
+    end
+    return c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart",true)
+end
+local function scanModels()
+    if os.clock()-modelScanAt<2 then return end
+    modelScanAt=os.clock()
+    table.clear(playerModels)
+    local names={}
+    local ids={}
+    for _,p in ipairs(Players:GetPlayers()) do names[p.Name:lower()]=p; ids[p.UserId]=p end
+    for _,o in ipairs(W:GetDescendants()) do
+        if o:IsA("Model") then
+            local p=names[o.Name:lower()]
+            local id=tonumber(o:GetAttribute("UserId") or o:GetAttribute("PlayerUserId"))
+            p=p or (id and ids[id])
+            if p and not playerModels[p] and rootOf(o) then playerModels[p]=o end
+        end
+    end
+end
 local function char(p)
     local c=p.Character
-    local h=c and c:FindFirstChildOfClass("Humanoid")
-    local r=c and c:FindFirstChild("HumanoidRootPart")
-    if c and h and r and h.Health>0 then return c,h,r end
+    local r=rootOf(c)
+    if not r then
+        c=playerModels[p]
+        if c and c:IsDescendantOf(W) then r=rootOf(c) else c=nil end
+    end
+    local h=c and c:FindFirstChildWhichIsA("Humanoid",true)
+    if c and r and (not h or h.Health>0) then return c,h,r end
 end
 local function targetList(radius)
     local _,_,root=char(me)
@@ -127,7 +161,7 @@ local function targetList(radius)
 end
 local function equipped()
     local c=me.Character
-    return c and c:FindFirstChildOfClass("Tool")
+    return c and c:FindFirstChildWhichIsA("Tool",true)
 end
 local function handleOf(t)
     local h=t and t:FindFirstChild("Handle")
@@ -140,6 +174,7 @@ local function touchReach(t)
     local target=targetList(ranges.reach)[1]
     if not target then return end
     lastTouch=os.clock()
+    touchCount=touchCount+1
     local part=target.c:FindFirstChild("UpperTorso") or target.c:FindFirstChild("Torso") or target.r
     pcall(function() firetouchinterest(handle,part,0); firetouchinterest(handle,part,1) end)
 end
@@ -167,6 +202,8 @@ local function reduce(o)
         saveSet(o,"Enabled",false)
     elseif o:IsA("BasePart") then
         if o.CastShadow then saveSet(o,"CastShadow",false) end
+    elseif o:IsA("PointLight") or o:IsA("SpotLight") or o:IsA("SurfaceLight") then
+        if o.Shadows then saveSet(o,"Shadows",false) end
     end
 end
 local function restoreFPS()
@@ -209,14 +246,14 @@ local function updateESP()
                 local m=marks[p]
                 if not m or m.c~=c then
                     clearMark(p)
-                    local highlight=new("Highlight",gui,{Adornee=c,FillColor=C.red,OutlineColor=C.red,FillTransparency=.84,OutlineTransparency=.1,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
-                    local bill=new("BillboardGui",gui,{Adornee=c:FindFirstChild("Head") or r,Size=UDim2.fromOffset(160,38),StudsOffset=Vector3.new(0,2.4,0),AlwaysOnTop=true,MaxDistance=350})
+                    local highlight=new("Highlight",c,{Adornee=c,FillColor=C.red,OutlineColor=C.red,FillTransparency=.84,OutlineTransparency=.1,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
+                    local bill=new("BillboardGui",c,{Adornee=c:FindFirstChild("Head") or r,Size=UDim2.fromOffset(160,38),StudsOffset=Vector3.new(0,2.4,0),AlwaysOnTop=true,MaxDistance=350})
                     local txt=label(bill,"",12,UDim2.new(),UDim2.fromScale(1,1))
                     txt.TextXAlignment=Enum.TextXAlignment.Center; txt.TextStrokeTransparency=.25; txt.Font=Enum.Font.GothamBold
                     m={c=c,highlight=highlight,bill=bill,txt=txt}; marks[p]=m
                 end
                 local dist=root and math.floor((r.Position-root.Position).Magnitude) or 0
-                m.txt.Text=p.DisplayName.."\n"..math.floor(h.Health).."/"..math.floor(h.MaxHealth).." HP  |  "..dist.."m"
+                m.txt.Text=p.DisplayName.."\n"..(h and (math.floor(h.Health).."/"..math.floor(h.MaxHealth).." HP  |  ") or "")..dist.." studs"
                 m.txt.TextColor3=Color3.fromRGB(255,235,235)
             end
         end
@@ -228,6 +265,7 @@ local function resetShake()
     local camera=W.CurrentCamera
     if camera and lastRaw and lastOut and camera.CFrame==lastOut then camera.CFrame=lastRaw end
     lastRaw,lastOut,smoothPos,smoothOffset,lastRoot=nil,nil,nil,nil,nil
+    smoothRot,lastCam=nil,nil
     for h,v in pairs(offsets) do pcall(function() if h.CameraOffset==Vector3.zero then h.CameraOffset=v end end) end
     table.clear(offsets)
 end
@@ -241,21 +279,30 @@ Run:BindToRenderStep(preName,Enum.RenderPriority.Camera.Value-1,function()
     if h and h.CameraOffset.Magnitude>0.015 then offsets[h]=h.CameraOffset; h.CameraOffset=Vector3.zero end
 end)
 Run:BindToRenderStep(postName,Enum.RenderPriority.Last.Value-1,function(dt)
+    fpsCount=fpsCount+1; fpsTime=fpsTime+dt
+    if fpsTime>=1 then fpsRate=math.floor(fpsCount/fpsTime+.5); fpsCount,fpsTime=0,0 end
     if not opts.shake then return end
     local cam=W.CurrentCamera
     local _,_,root=char(me)
-    if not cam or not root or cam.CameraType==Enum.CameraType.Scriptable then smoothOffset=nil; return end
+    if not cam then return end
     local raw=cam.CFrame
-    local rel=raw.Position-root.Position
-    if not smoothOffset or (lastRoot and (root.Position-lastRoot).Magnitude>8) or (rel-smoothOffset).Magnitude>2.5 then
-        smoothOffset=rel
+    local origin=root and root.Position or Vector3.zero
+    local rel=raw.Position-origin
+    local rot=raw.Rotation
+    if lastCam~=cam or not smoothOffset or not smoothRot or (lastRoot and (origin-lastRoot).Magnitude>8) or (rel-smoothOffset).Magnitude>2.5 then
+        smoothOffset=rel; smoothRot=rot
     else
-        local alpha=1-math.exp(-math.min(dt,.1)*20)
+        local dot=math.clamp(smoothRot.LookVector:Dot(rot.LookVector),-1,1)
+        local angle=math.deg(math.acos(dot))
+        local alpha=1-math.exp(-math.min(dt,.1)*22)
+        local turnAlpha=angle>8 and 1 or (1-math.exp(-math.min(dt,.1)*13))
         smoothOffset=smoothOffset:Lerp(rel,alpha)
+        smoothRot=smoothRot:Lerp(rot,turnAlpha)
     end
-    lastRoot=root.Position
+    lastCam=cam
+    lastRoot=origin
     lastRaw=raw
-    lastOut=CFrame.new(root.Position+smoothOffset)*raw.Rotation
+    lastOut=CFrame.new(origin+smoothOffset)*smoothRot
     cam.CFrame=lastOut
 end)
 
@@ -266,7 +313,7 @@ local accum=0
 connect(Run.Heartbeat,function(dt)
     if not active then return end
     local _,h,r=char(me)
-    if opts.knock and r then
+    if opts.knock and r and h then
         local vel=r.AssemblyLinearVelocity
         local horizontal=Vector3.new(vel.X,0,vel.Z)
         local move=h.MoveDirection*math.max(h.WalkSpeed,0)
@@ -283,6 +330,7 @@ connect(Run.Heartbeat,function(dt)
     accum=accum+dt
     if accum<.12 then return end
     accum=0
+    if opts.esp or opts.reach or opts.aura or opts.knock then scanModels() end
     if opts.esp then updateESP() end
     local t=(opts.reach or opts.aura) and equipped() or nil
     watch(t)
@@ -290,6 +338,7 @@ connect(Run.Heartbeat,function(dt)
         local radius=opts.reach and math.min(ranges.reach,ranges.aura) or ranges.aura
         if targetList(radius)[1] then
             lastSwing=os.clock()
+            swingCount=swingCount+1
             pcall(function() t:Activate() end)
         end
     end
@@ -316,6 +365,7 @@ local function rangeRow(key,name,lo,hi)
     connect(minus.Activated,function() adjust(-1) end)
     connect(plus.Activated,function() adjust(1) end)
 end
+local status=line("Scanning...",48)
 line("VISUAL")
 toggle("shake","No Shake",function(on) if not on then resetShake() end end)
 toggle("fps","FPS Boost",fps)
@@ -326,11 +376,22 @@ rangeRow("reach","Reach / studs",6,20)
 toggle("knock","Anti Knockback")
 toggle("aura","Kill Aura")
 rangeRow("aura","Aura / studs",4,15)
-local status=line("Waiting for character...",32)
 task.spawn(function()
     while active do
+        scanModels()
         local t=equipped()
-        status.Text="Tool: "..(t and t.Name or "none").." | Touch: "..(type(firetouchinterest)=="function" and "available" or "unavailable")
+        local _,h,root=char(me)
+        local n,hum,marked,effects=0,0,0,0
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p~=me then
+                local c,ph=char(p)
+                if c then n=n+1 end
+                if ph then hum=hum+1 end
+            end
+        end
+        for _ in pairs(marks) do marked=marked+1 end
+        for _ in pairs(saved) do effects=effects+1 end
+        status.Text=string.format("FPS %d | Reduced %d | Models %d/%d | ESP %d\\nRoot %s | Humanoid %s | Tool %s\\nSwings %d | Touch %d (%s)",fpsRate,effects,n,math.max(0,#Players:GetPlayers()-1),marked,root and "YES" or "NO",h and "YES" or "NO",t and t.Name or "NONE",swingCount,touchCount,type(firetouchinterest)=="function" and "API" or "NO API")
         task.wait(.5)
     end
 end)
@@ -350,4 +411,4 @@ local function stop()
 end
 env.NOVA_UPGRADE_STOP=stop
 connect(close.Activated,stop)
-print("[NOVA] UPGRADE build 01 loaded")
+print("[NOVA] UPGRADE build 02 loaded")
