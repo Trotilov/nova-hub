@@ -1,4 +1,4 @@
--- NOVA // UPGRADE | field test 0.3
+-- NOVA // UPGRADE | field test 0.4
 -- Client-side tools. No guessed game-specific RemoteEvent calls.
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -59,7 +59,7 @@ round(panel,13)
 new("UIStroke",panel,{Color=C.red,Transparency=.3})
 local header=new("Frame",panel,{Size=UDim2.new(1,0,0,48),BackgroundColor3=C.panel,Active=true})
 label(header,"NOVA // UPGRADE",16,UDim2.fromOffset(12,5),UDim2.fromOffset(193,22),C.red).Font=Enum.Font.GothamBold
-label(header,"BUILD 03  /  LIGHT MODE",10,UDim2.fromOffset(12,26),UDim2.fromOffset(193,15),C.muted)
+label(header,"BUILD 04  /  CAMERA SAFE",10,UDim2.fromOffset(12,26),UDim2.fromOffset(193,15),C.muted)
 local hide=button(header,"–",UDim2.new(1,-64,0,10),UDim2.fromOffset(25,27))
 local close=button(header,"×",UDim2.new(1,-33,0,10),UDim2.fromOffset(25,27))
 local mini=button(gui,"N /",panel.Position,UDim2.fromOffset(53,42))
@@ -258,11 +258,8 @@ local function updateESP()
 end
 connect(Players.PlayerRemoving,function(p) clearMark(p); playerModels[p]=nil end)
 
+-- Never overwrite the game's first-person camera CFrame.
 local function resetShake()
-    local camera=W.CurrentCamera
-    if camera and lastRaw and lastOut and camera.CFrame==lastOut then camera.CFrame=lastRaw end
-    lastRaw,lastOut,smoothPos,smoothOffset,lastRoot=nil,nil,nil,nil,nil
-    smoothRot,lastCam=nil,nil
     for h,v in pairs(offsets) do pcall(function() if h.CameraOffset==Vector3.zero then h.CameraOffset=v end end) end
     table.clear(offsets)
 end
@@ -270,37 +267,12 @@ local preName="NOVA_UPGRADE_PRE"
 local postName="NOVA_UPGRADE_POST"
 Run:BindToRenderStep(preName,Enum.RenderPriority.Camera.Value-1,function()
     if not opts.shake then return end
-    local cam=W.CurrentCamera
-    if cam and lastRaw and lastOut and cam.CFrame==lastOut then cam.CFrame=lastRaw end
-    local _,h=char(me)
+    local h=me.Character and me.Character:FindFirstChildOfClass("Humanoid")
     if h and h.CameraOffset.Magnitude>0.015 then offsets[h]=h.CameraOffset; h.CameraOffset=Vector3.zero end
 end)
 Run:BindToRenderStep(postName,Enum.RenderPriority.Last.Value-1,function(dt)
     fpsCount=fpsCount+1; fpsTime=fpsTime+dt
     if fpsTime>=1 then fpsRate=math.floor(fpsCount/fpsTime+.5); fpsCount,fpsTime=0,0 end
-    if not opts.shake then return end
-    local cam=W.CurrentCamera
-    local _,_,root=char(me)
-    if not cam then return end
-    local raw=cam.CFrame
-    local origin=root and root.Position or Vector3.zero
-    local rel=raw.Position-origin
-    local rot=raw.Rotation
-    if lastCam~=cam or not smoothOffset or not smoothRot or (lastRoot and (origin-lastRoot).Magnitude>8) or (rel-smoothOffset).Magnitude>2.5 then
-        smoothOffset=rel; smoothRot=rot
-    else
-        local dot=math.clamp(smoothRot.LookVector:Dot(rot.LookVector),-1,1)
-        local angle=math.deg(math.acos(dot))
-        local alpha=1-math.exp(-math.min(dt,.1)*22)
-        local turnAlpha=angle>8 and 1 or (1-math.exp(-math.min(dt,.1)*13))
-        smoothOffset=smoothOffset:Lerp(rel,alpha)
-        smoothRot=smoothRot:Lerp(rot,turnAlpha)
-    end
-    lastCam=cam
-    lastRoot=origin
-    lastRaw=raw
-    lastOut=CFrame.new(origin+smoothOffset)*smoothRot
-    cam.CFrame=lastOut
 end)
 
 local knockUntil=0
@@ -362,7 +334,8 @@ local function rangeRow(key,name,lo,hi)
     connect(minus.Activated,function() adjust(-1) end)
     connect(plus.Activated,function() adjust(1) end)
 end
-local status=line("Scanning...",48)
+local status=line("Scanning...",76)
+status.TextSize=12
 line("VISUAL")
 toggle("shake","No Shake",function(on) if not on then resetShake() end end)
 toggle("fps","FPS Boost",fps)
@@ -387,7 +360,13 @@ task.spawn(function()
         end
         for _ in pairs(marks) do marked=marked+1 end
         for _ in pairs(saved) do effects=effects+1 end
-        status.Text=string.format("FPS %d | Reduced %d | Models %d/%d | ESP %d\\nRoot %s | Humanoid %s | Tool %s\\nSwings %d | Touch %d (%s)",fpsRate,effects,n,math.max(0,#Players:GetPlayers()-1),marked,root and "YES" or "NO",h and "YES" or "NO",t and t.Name or "NONE",swingCount,touchCount,type(firetouchinterest)=="function" and "API" or "NO API")
+        status.Text=table.concat({
+            string.format("FPS %d | Reduced %d | ESP %d/%d",fpsRate,effects,marked,math.max(0,#Players:GetPlayers()-1)),
+            "Root: "..(root and "YES" or "NO").." | Humanoid: "..(h and "YES" or "NO"),
+            "Tool: "..(t and t.Name or "NONE"),
+            (not h and "No Shake / Knock: unsupported" or "Humanoid available"),
+            (not t and "Reach / Aura: no standard tool" or "Standard tool available")
+        },string.char(10))
         task.wait(1)
     end
 end)
@@ -407,4 +386,4 @@ local function stop()
 end
 env.NOVA_UPGRADE_STOP=stop
 connect(close.Activated,stop)
-print("[NOVA] UPGRADE build 03 loaded")
+print("[NOVA] UPGRADE build 04 loaded")
