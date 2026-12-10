@@ -1,4 +1,4 @@
--- NOVA // UPGRADE | field test 0.2
+-- NOVA // UPGRADE | field test 0.3
 -- Client-side tools. No guessed game-specific RemoteEvent calls.
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -59,7 +59,7 @@ round(panel,13)
 new("UIStroke",panel,{Color=C.red,Transparency=.3})
 local header=new("Frame",panel,{Size=UDim2.new(1,0,0,48),BackgroundColor3=C.panel,Active=true})
 label(header,"NOVA // UPGRADE",16,UDim2.fromOffset(12,5),UDim2.fromOffset(193,22),C.red).Font=Enum.Font.GothamBold
-label(header,"BUILD 02  /  DIAGNOSTIC",10,UDim2.fromOffset(12,26),UDim2.fromOffset(193,15),C.muted)
+label(header,"BUILD 03  /  LIGHT MODE",10,UDim2.fromOffset(12,26),UDim2.fromOffset(193,15),C.muted)
 local hide=button(header,"–",UDim2.new(1,-64,0,10),UDim2.fromOffset(25,27))
 local close=button(header,"×",UDim2.new(1,-33,0,10),UDim2.fromOffset(25,27))
 local mini=button(gui,"N /",panel.Position,UDim2.fromOffset(53,42))
@@ -112,18 +112,29 @@ local function rootOf(c)
     return c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart",true)
 end
 local function scanModels()
-    if os.clock()-modelScanAt<2 then return end
+    if not (opts.esp or opts.reach or opts.aura or opts.knock) then return end
+    if os.clock()-modelScanAt<8 then return end
     modelScanAt=os.clock()
-    table.clear(playerModels)
     local names={}
     local ids={}
-    for _,p in ipairs(Players:GetPlayers()) do names[p.Name:lower()]=p; ids[p.UserId]=p end
+    local missing=0
+    for _,p in ipairs(Players:GetPlayers()) do
+        local cached=playerModels[p]
+        if cached and not cached:IsDescendantOf(W) then playerModels[p]=nil; cached=nil end
+        if not rootOf(p.Character) and not (cached and rootOf(cached)) then
+            names[p.Name:lower()]=p; ids[p.UserId]=p; missing=missing+1
+        end
+    end
+    if missing==0 then return end
     for _,o in ipairs(W:GetDescendants()) do
         if o:IsA("Model") then
             local p=names[o.Name:lower()]
             local id=tonumber(o:GetAttribute("UserId") or o:GetAttribute("PlayerUserId"))
             p=p or (id and ids[id])
-            if p and not playerModels[p] and rootOf(o) then playerModels[p]=o end
+            if p and not playerModels[p] and rootOf(o) then
+                playerModels[p]=o; missing=missing-1
+                if missing<=0 then break end
+            end
         end
     end
 end
@@ -186,25 +197,14 @@ local function watch(t)
     if t then table.insert(toolConnections,t.Activated:Connect(function() if active then touchReach(t) end end)) end
 end
 
+-- Lightweight graphics mode: never traverse Workspace or subscribe to its churn.
 local function saveSet(o,k,v)
+    local good,old=pcall(function() return o[k] end)
+    if not good or old==v then return end
     local values=saved[o]
     if not values then values={}; saved[o]=values end
-    if values[k]==nil then
-        local good,old=pcall(function() return o[k] end)
-        if not good then return end
-        values[k]=old
-    end
+    if values[k]==nil then values[k]=old end
     pcall(function() o[k]=v end)
-end
-local function reduce(o)
-    if not opts.fps then return end
-    if o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Smoke") or o:IsA("Fire") or o:IsA("Sparkles") or o:IsA("PostEffect") then
-        saveSet(o,"Enabled",false)
-    elseif o:IsA("BasePart") then
-        if o.CastShadow then saveSet(o,"CastShadow",false) end
-    elseif o:IsA("PointLight") or o:IsA("SpotLight") or o:IsA("SurfaceLight") then
-        if o.Shadows then saveSet(o,"Shadows",false) end
-    end
 end
 local function restoreFPS()
     for o,props in pairs(saved) do
@@ -213,22 +213,19 @@ local function restoreFPS()
     table.clear(saved)
 end
 local function fps(on)
-    if on then
-        saveSet(Lighting,"GlobalShadows",false)
-        task.spawn(function()
-            for _,root in ipairs({W,Lighting}) do
-                for i,o in ipairs(root:GetDescendants()) do
-                    if not active or not opts.fps then return end
-                    reduce(o)
-                    if i%250==0 then task.wait() end
-                end
+    if not on then restoreFPS(); return end
+    saveSet(Lighting,"GlobalShadows",false)
+    local function reduceEffects(root)
+        if not root then return end
+        for _,o in ipairs(root:GetChildren()) do
+            if o:IsA("PostEffect") and not o:IsA("ColorCorrectionEffect") then
+                saveSet(o,"Enabled",false)
             end
-        end)
-    else restoreFPS() end
+        end
+    end
+    reduceEffects(Lighting)
+    reduceEffects(W.CurrentCamera)
 end
-connect(W.DescendantAdded,reduce)
-connect(Lighting.DescendantAdded,reduce)
-connect(W.DescendantRemoving,function(o) if saved[o] then for k,v in pairs(saved[o]) do pcall(function() o[k]=v end) end; saved[o]=nil end end)
 
 local function clearMark(p)
     local m=marks[p]
@@ -259,7 +256,7 @@ local function updateESP()
         end
     end
 end
-connect(Players.PlayerRemoving,clearMark)
+connect(Players.PlayerRemoving,function(p) clearMark(p); playerModels[p]=nil end)
 
 local function resetShake()
     local camera=W.CurrentCamera
@@ -378,7 +375,6 @@ toggle("aura","Kill Aura")
 rangeRow("aura","Aura / studs",4,15)
 task.spawn(function()
     while active do
-        scanModels()
         local t=equipped()
         local _,h,root=char(me)
         local n,hum,marked,effects=0,0,0,0
@@ -392,7 +388,7 @@ task.spawn(function()
         for _ in pairs(marks) do marked=marked+1 end
         for _ in pairs(saved) do effects=effects+1 end
         status.Text=string.format("FPS %d | Reduced %d | Models %d/%d | ESP %d\\nRoot %s | Humanoid %s | Tool %s\\nSwings %d | Touch %d (%s)",fpsRate,effects,n,math.max(0,#Players:GetPlayers()-1),marked,root and "YES" or "NO",h and "YES" or "NO",t and t.Name or "NONE",swingCount,touchCount,type(firetouchinterest)=="function" and "API" or "NO API")
-        task.wait(.5)
+        task.wait(1)
     end
 end)
 local function stop()
@@ -411,4 +407,4 @@ local function stop()
 end
 env.NOVA_UPGRADE_STOP=stop
 connect(close.Activated,stop)
-print("[NOVA] UPGRADE build 02 loaded")
+print("[NOVA] UPGRADE build 03 loaded")
