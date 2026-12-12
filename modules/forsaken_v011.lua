@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.2.3
+-- NOVA HUB /// FORSAKEN v0.2.4
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -349,43 +349,65 @@ local function blobAttempt()
   end
   return true
  end
+ local function lineState()
+  local lines=data.blobs.Parent and data.blobs.Parent:FindFirstChild("Lines")
+  if not lines then return nil end
+  local parts={}
+  for _,o in ipairs(lines:GetDescendants()) do
+   if o:IsA("GuiObject") and blobVisible(o) then
+    parts[#parts+1]=o.ClassName..":"..o.Name..":"..tostring(o.Position)..":"..tostring(o.Size)..":"..tostring(o.Rotation)
+   end
+  end
+  table.sort(parts)
+  return table.concat(parts,";")
+ end
  local down=false
  local pos=Vector2.zero
+ local touchId=1
+ local function event(state,p)
+  input:SendTouchEvent(touchId,state,p.X,p.Y)
+ end
  local function release()
   if down then
-   pcall(function() input:SendMouseButtonEvent(math.floor(pos.X+.5),math.floor(pos.Y+.5),0,false,game,0) end)
+   local ok,e=pcall(event,Enum.UserInputState.End.Value,pos)
    down=false
+   if not ok then error(e) end
   end
  end
- local sent=0
+ local sent,changed=0,0
+ local note=""
  local ok,err=pcall(function()
   for _,id in ipairs(data.ids) do
    local pair=data.groups[id]
-   if not current(pair,id) then break end
+   if not current(pair,id) then note="Поле изменилось или закрыто"; break end
+   local before=lineState()
    local a,b=center(pair[1].button),center(pair[2].button)
-   if pair[1].button.AbsoluteSize.X<1 or pair[2].button.AbsoluteSize.X<1 then break end
+   if pair[1].button.AbsoluteSize.X<1 or pair[2].button.AbsoluteSize.X<1 then note="Точки скрыты"; break end
    pos=a
-   input:SendMouseMoveEvent(a.X,a.Y,game)
    down=true
-   input:SendMouseButtonEvent(math.floor(a.X+.5),math.floor(a.Y+.5),0,true,game,0)
-   task.wait(.065)
-   local steps=math.clamp(math.ceil((b-a).Magnitude/24),3,18)
+   event(Enum.UserInputState.Begin.Value,a)
+   task.wait(.12)
+   local steps=math.clamp(math.ceil((b-a).Magnitude/12),8,32)
    for i=1,steps do
-    if not current(pair,id) then release(); return end
+    if not current(pair,id) then release(); note="Поле изменилось во время жеста"; return end
     pos=a:Lerp(b,i/steps)
-    input:SendMouseMoveEvent(pos.X,pos.Y,game)
-    task.wait(.025)
+    event(Enum.UserInputState.Change.Value,pos)
+    task.wait(.03)
    end
+   task.wait(.10)
    release()
    sent=sent+1
-   task.wait(.12)
+   task.wait(.35)
+   if not current(pair,id) then note="Поле изменилось после жеста; проверь прогресс"; break end
+   local after=lineState()
+   if before~=nil and after~=nil and before~=after then changed=changed+1
+   else note="Нет подтверждённого изменения линий после пары "..id; break end
   end
  end)
- release()
- local msg
- if ok then msg="Blob: отправлено "..sent.."/"..#data.ids.." пар. Проверь результат в игре."
- else msg="Blob: ошибка ввода после "..sent.." пар: "..tostring(err) end
- publishGenReport(msg)
+ if down then pcall(release) end
+ local msg="Blob Touch: жестов "..sent.."/"..#data.ids..", изменений линий "..changed
+ if not ok then msg=msg..". Ошибка: "..tostring(err)
+ elseif note~="" then msg=msg..". "..note end
  return msg
 end
 local function inspectPuzzle()
@@ -645,7 +667,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.2.3",593,12,70,28,14,C.red,true)
+label(head,"v0.2.4",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -764,7 +786,7 @@ render=function()
    end)
   end); puzzle.LayoutOrder=104
   reportBox=new("TextBox",scroll,{Size=UDim2.new(1,0,0,170),LayoutOrder=105,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,Text=lastGenReport,PlaceholderText="Здесь появится отчёт",TextWrapped=true,TextSize=11,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(reportBox)
-  local blob=btn(scroll,"Blob: соединить пары (тест через 5 сек.)",0,0,565,36,function()
+  local blob=btn(scroll,"Blob: сенсорный тест (через 5 сек.)",0,0,565,36,function()
    if blobBusy then status.Text="Тест уже запущен"; return end
    blobBusy=true
    status.Text="Открой Blob; не трогай экран во время теста"
