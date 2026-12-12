@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.1.5
+-- NOVA HUB /// FORSAKEN v0.1.6
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -7,15 +7,25 @@ local U=game:GetService("UserInputService")
 local H=game:GetService("HttpService")
 local R=game:GetService("RunService")
 local me=P.LocalPlayer
-local pg=me:WaitForChild("PlayerGui")
-local previous=pg:FindFirstChild("NOVA_Forsaken")
-if previous then
- local s=previous:FindFirstChild("Shutdown")
- if s and s:IsA("BindableEvent") then s:Fire(); task.wait() else previous:Destroy() end
+if not me then error("NOVA: LocalPlayer unavailable") end
+local pg=me:WaitForChild("PlayerGui",15)
+if not pg then error("NOVA: PlayerGui unavailable") end
+for _,previous in ipairs(pg:GetChildren()) do
+ if previous.Name=="NOVA_Forsaken" then
+  local shutdown=previous:FindFirstChild("Shutdown")
+  if shutdown and shutdown:IsA("BindableEvent") then
+   pcall(function() shutdown:Fire() end)
+   for i=1,15 do
+    if not previous.Parent then break end
+    task.wait()
+   end
+  end
+  if previous.Parent then previous:Destroy() end
+ end
 end
 local function new(c,p,a)
  local o=Instance.new(c)
- if o:IsA("GuiObject") then o.AutoLocalize=false end
+ if o:IsA("GuiObject") then pcall(function() o.AutoLocalize=false end) end
  for k,v in pairs(a or {}) do o[k]=v end
  o.Parent=p
  return o
@@ -219,11 +229,13 @@ local function updateMarks()
  end
  for o in pairs(marks) do if not keep[o] or not o.Parent then clearMark(o) end end
 end
-local function safe(fn) local ok,e=pcall(fn); if not ok then log(tostring(e)) end end
-R:UnbindFromRenderStep(fovBinding)
-R:BindToRenderStep(fovBinding,Enum.RenderPriority.Last.Value,function()
- if alive and cfg.fov and W.CurrentCamera and W.CurrentCamera.FieldOfView~=cfg.angle then applyFov() end
-end)
+local function safe(fn) local ok,e=pcall(fn); if not ok then log(tostring(e)); warn("[NOVA] "..tostring(e)) end end
+local function startCameraBinding()
+ R:UnbindFromRenderStep(fovBinding)
+ R:BindToRenderStep(fovBinding,Enum.RenderPriority.Last.Value,function()
+  if alive and gui.Parent and cfg.fov and W.CurrentCamera and W.CurrentCamera.FieldOfView~=cfg.angle then applyFov() end
+ end)
+end
 local base=new("Frame",gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(760,360),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(base,14); border(base,C.red)
 local sc=new("UIScale",base,{Scale=1})
@@ -238,7 +250,7 @@ local function camera()
  if W.CurrentCamera then vc=W.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
  fit(); safe(visual)
 end
-on(W:GetPropertyChangedSignal("CurrentCamera"),camera); camera()
+on(W:GetPropertyChangedSignal("CurrentCamera"),function() safe(camera) end); safe(camera)
 local function label(p,t,x,y,w,h,size,col,bold)
  return new("TextLabel",p,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Text=t,TextSize=size or 14,TextColor3=col or C.white,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
 end
@@ -251,7 +263,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.1.5",593,12,70,28,14,C.red,true)
+label(head,"v0.1.6",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -381,7 +393,7 @@ cleanup=function()
  if not alive then return end
  alive=false; save()
  resetItemCache()
- R:UnbindFromRenderStep(fovBinding)
+ pcall(function() R:UnbindFromRenderStep(fovBinding) end)
  listLayout:Destroy(); gridLayout:Destroy()
  for g in pairs(own) do restore(g) end
  for o in pairs(marks) do clearMark(o) end
@@ -392,11 +404,14 @@ end
 on(stop.Event,cleanup)
 on(U.InputBegan,function(i,p) if not p and i.KeyCode==Enum.KeyCode.Insert then base.Visible=not base.Visible end end)
 on(L.ChildAdded,function(o) if o:IsA("Atmosphere") and cfg.fog then task.defer(function() if alive then safe(visual) end end) end end)
-safe(visual); safe(updateMarks); render(); refreshQuick()
+render(); refreshQuick()
+safe(startCameraBinding)
+safe(visual)
+task.defer(function() if alive and gui.Parent then safe(updateMarks) end end)
 task.spawn(function()
- while alive do
+ while alive and gui.Parent do
   task.wait(1)
-  if not alive then break end
+  if not alive or not gui.Parent then break end
   safe(updateMarks)
   safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
  end
