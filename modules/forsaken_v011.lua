@@ -1,10 +1,11 @@
--- NOVA HUB /// FORSAKEN v0.1.1
+-- NOVA HUB /// FORSAKEN v0.1.2
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
 local W=game:GetService("Workspace")
 local U=game:GetService("UserInputService")
 local H=game:GetService("HttpService")
+local R=game:GetService("RunService")
 local me=P.LocalPlayer
 local pg=me:WaitForChild("PlayerGui")
 local previous=pg:FindFirstChild("NOVA_Forsaken")
@@ -14,6 +15,7 @@ if previous then
 end
 local function new(c,p,a)
  local o=Instance.new(c)
+ if o:IsA("GuiObject") then o.AutoLocalize=false end
  for k,v in pairs(a or {}) do o[k]=v end
  o.Parent=p
  return o
@@ -36,6 +38,7 @@ end
 cfg.brightness=math.clamp(cfg.brightness,0,50)
 cfg.saturation=math.clamp(cfg.saturation,0,70)
 cfg.angle=math.clamp(cfg.angle,60,120)
+local fovBinding="NOVA_Forsaken_FOV"
 local function save() if type(writefile)=="function" then pcall(function() writefile(configPath,H:JSONEncode(cfg)) end) end end
 local gui=new("ScreenGui",pg,{Name="NOVA_Forsaken",ResetOnSpawn=false,DisplayOrder=70,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
 local stop=new("BindableEvent",gui,{Name="Shutdown"})
@@ -52,6 +55,11 @@ local function restore(g)
  own[g]=nil
 end
 local fx=new("ColorCorrectionEffect",L,{Name="NOVA_Color",Enabled=false})
+local function applyFov()
+ if cfg.fov and W.CurrentCamera then
+  set("camera",W.CurrentCamera,"FieldOfView",cfg.angle)
+ else restore("camera") end
+end
 local function visual()
  if cfg.light then
   set("light",L,"Ambient",Color3.fromRGB(165,165,165))
@@ -63,7 +71,7 @@ local function visual()
   for _,v in ipairs(L:GetChildren()) do if v:IsA("Atmosphere") then set("fog",v,"Density",0); set("fog",v,"Haze",0) end end
  else restore("fog") end
  if cfg.shadows then set("shadows",L,"GlobalShadows",false) else restore("shadows") end
- if cfg.fov and W.CurrentCamera then set("camera",W.CurrentCamera,"FieldOfView",cfg.angle) else restore("camera") end
+ applyFov()
  fx.Enabled=cfg.light or cfg.filter
  fx.Brightness=cfg.light and cfg.brightness/200 or 0
  fx.Saturation=cfg.filter and -cfg.saturation/100 or 0
@@ -136,6 +144,10 @@ local function updateMarks()
  for o in pairs(marks) do if not keep[o] or not o.Parent then clearMark(o) end end
 end
 local function safe(fn) local ok,e=pcall(fn); if not ok then log(tostring(e)) end end
+R:UnbindFromRenderStep(fovBinding)
+R:BindToRenderStep(fovBinding,Enum.RenderPriority.Last.Value,function()
+ if alive and cfg.fov and W.CurrentCamera and W.CurrentCamera.FieldOfView~=cfg.angle then applyFov() end
+end)
 local base=new("Frame",gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(760,360),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(base,14); border(base,C.red)
 local sc=new("UIScale",base,{Scale=1})
@@ -162,9 +174,9 @@ local head=new("Frame",base,{Size=UDim2.fromOffset(760,54),BackgroundColor3=Colo
 corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(92,18,30),C.bg)})
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
-label(head,"FORSAKEN  /  CLIENT BUILD",16,31,245,17,10,C.muted)
-label(head,"v0.1.1",593,12,70,28,14,C.red,true)
-local who=label(head,"Role: --",275,12,300,28,13,C.muted)
+label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
+label(head,"v0.1.2",593,12,70,28,14,C.red,true)
+local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
@@ -172,27 +184,38 @@ btn(head,"—",676,10,34,34,function() base.Visible=false end)
 local cleanup
 btn(head,"×",716,10,34,34,function() cleanup() end)
 local side=new("Frame",base,{Position=UDim2.fromOffset(0,54),Size=UDim2.fromOffset(154,306),BackgroundColor3=Color3.fromRGB(19,15,20),BorderSizePixel=0})
-local search=new("TextBox",side,{Position=UDim2.fromOffset(9,8),Size=UDim2.fromOffset(136,30),Text="",PlaceholderText="Search...",ClearTextOnFocus=false,BackgroundColor3=C.row,TextColor3=C.white,PlaceholderColor3=C.muted,Font=Enum.Font.Gotham,TextSize=13}); corner(search)
-local title=label(base,"Dashboard",169,57,580,30,19,C.white,true)
+local search=new("TextBox",side,{Position=UDim2.fromOffset(9,8),Size=UDim2.fromOffset(136,30),Text="",PlaceholderText="Поиск функций…",ClearTextOnFocus=false,BackgroundColor3=C.row,TextColor3=C.white,PlaceholderColor3=C.muted,Font=Enum.Font.Gotham,TextSize=13}); corner(search)
+local title=label(base,"Главная",169,57,580,30,19,C.white,true)
 local scroll=new("ScrollingFrame",base,{Position=UDim2.fromOffset(164,92),Size=UDim2.fromOffset(586,258),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.red,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y})
-new("UIListLayout",scroll,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+local listLayout=new("UIListLayout",scroll,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+local gridLayout=new("UIGridLayout",nil,{CellSize=UDim2.new(.5,-4,0,78),CellPadding=UDim2.fromOffset(7,7),FillDirectionMaxCells=2,SortOrder=Enum.SortOrder.LayoutOrder})
 new("UIPadding",scroll,{PaddingRight=UDim.new(0,8),PaddingBottom=UDim.new(0,6)})
 local defs={
- {"Fullbright","Local brightness","Visuals","light","brightness",0,50},
- {"Remove Fog","Local atmosphere","Visuals","fog"},
- {"Color Filter","Muted colors","Visuals","filter","saturation",0,70},
- {"Extended FOV","Camera angle, no stretch","Visuals","fov","angle",60,120},
- {"Reduce Shadows","Local graphics setting","Visuals","shadows"},
- {"Player outlines","Replicated player characters; roles inferred","ESP","players"},
- {"HP labels","Small numbers; separate from outlines","ESP","hp"},
- {"Medkit ESP","Experimental exact-name detection","ESP","medkits"},
- {"Gear ESP","Experimental exact-name detection","ESP","gears"},
- {"Gift ESP","Experimental exact-name detection","ESP","gifts"}
+ {"Освещение","Яркость карты","Visuals","light","brightness",0,50},
+ {"Убрать туман","Настройка атмосферы","Visuals","fog"},
+ {"Цветовой фильтр","Приглушённые цвета","Visuals","filter","saturation",0,70},
+ {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
+ {"Уменьшить тени","Настройка графики","Visuals","shadows"},
+ {"Подсветка игроков","Цвет зависит от распознанной роли","ESP","players"},
+ {"Цифры здоровья","Маленькие значения HP","ESP","hp"},
+ {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
+ {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
+ {"Подарки","Экспериментальное распознавание","ESP","gifts"}
 }
+local names={Dashboard="Главная",ESP="Подсветка",Visuals="Графика",Generators="Генераторы",Killers="Убийцы",Survivors="Выжившие",Utility="Утилиты",Settings="Настройки"}
+local function lower(t)
+ local out={}
+ for _,cp in utf8.codes(t) do
+  if cp>=1040 and cp<=1071 then cp=cp+32 elseif cp==1025 then cp=1105 end
+  out[#out+1]=utf8.char(cp)
+ end
+ return string.lower(table.concat(out))
+end
 local tabs={}
 local tab="Dashboard"
 local render
 local qbuttons={}
+local activeSlider=nil
 local function refreshQuick()
  for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
 end
@@ -200,51 +223,70 @@ local function change(k)
  cfg[k]=not cfg[k]; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
 end
 for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
- tabs[n]=btn(side,n,9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
+ tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
 end
-local function add(d)
+local function add(d,index)
  local name,desc,section,key,sk,lo,hi=table.unpack(d)
- local row=new("Frame",scroll,{Size=UDim2.new(1,0,0,sk and 74 or 51),BackgroundColor3=C.panel,BorderSizePixel=0})
+ local row=new("Frame",scroll,{Size=UDim2.new(1,0,0,sk and 74 or 51),BackgroundColor3=C.panel,BorderSizePixel=0,LayoutOrder=index})
  corner(row); border(row)
- label(row,name,10,4,460,24,14,C.white,true)
- label(row,desc,10,27,455,18,11,C.muted)
- local b=btn(row,"",516,9,49,28,function() change(key) end)
+ local nameLabel=label(row,name,10,4,180,24,14,C.white,true)
+ nameLabel.Size=UDim2.new(1,-76,0,24)
+ local descLabel=label(row,desc,10,27,180,18,11,C.muted)
+ descLabel.Size=UDim2.new(1,-75,0,18)
+ local b=btn(row,"",0,9,49,28,function() change(key) end)
+ b.Position=UDim2.new(1,-59,0,9)
  b.BackgroundColor3=cfg[key] and C.red or Color3.fromRGB(64,60,68)
  local dot=new("Frame",b,{Position=UDim2.fromOffset(cfg[key] and 25 or 4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.white,BorderSizePixel=0}); corner(dot,20)
  if sk then
-  local value=label(row,tostring(cfg[sk]),515,48,55,20,12,C.red,true)
-  local track=btn(row,"",12,52,486,12,function() end)
+  local value=label(row,tostring(cfg[sk])..(sk=="angle" and "°" or "%"),0,48,48,20,12,C.red,true)
+  value.Position=UDim2.new(1,-54,0,48)
+  local track=btn(row,"",12,51,100,17,function() end)
+  track.Size=UDim2.new(1,-76,0,17)
   local fill=new("Frame",track,{Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1),BackgroundColor3=C.red,BorderSizePixel=0}); corner(fill,6)
   local function update(x)
    cfg[sk]=math.floor(lo+math.clamp((x-track.AbsolutePosition.X)/math.max(track.AbsoluteSize.X,1),0,1)*(hi-lo)+.5)
-   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk]); safe(visual); save()
+   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk])..(sk=="angle" and "°" or "%"); safe(visual); save()
   end
-  track.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then update(i.Position.X) end end)
-  track.InputChanged:Connect(function(i) if i.UserInputType==Enum.UserInputType.Touch then update(i.Position.X) end end)
+  track.InputBegan:Connect(function(i)
+   if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
+    activeSlider={input=i,touch=i.UserInputType==Enum.UserInputType.Touch,update=update,track=track}; update(i.Position.X)
+   end
+  end)
  end
 end
 render=function()
+ activeSlider=nil
  for _,o in ipairs(scroll:GetChildren()) do if o:IsA("GuiObject") then o:Destroy() end end
- local q=string.lower(search.Text)
- title.Text=q=="" and tab or "Search results"
+ local q=lower(search.Text)
+ local grid=tab=="Dashboard" and q==""
+ if grid then listLayout.Parent=nil; gridLayout.Parent=scroll else gridLayout.Parent=nil; listLayout.Parent=scroll end
+ title.Text=q=="" and names[tab] or "Результаты поиска"
  for n,b in pairs(tabs) do b.BackgroundColor3=n==tab and Color3.fromRGB(100,22,34) or C.row end
  local count=0
  for _,d in ipairs(defs) do
-  if (q~="" and string.find(string.lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then add(d); count=count+1 end
+  if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then count=count+1; add(d,count) end
  end
  if tab=="Settings" and q=="" then
-  local b=btn(scroll,"Reset and restore visuals",0,0,565,36,function()
+  local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
    for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
   end); b.LayoutOrder=100
-  label(scroll,type(writefile)=="function" and "Local config: available" or "Local config: unavailable; session only",0,0,565,24,12,C.muted).LayoutOrder=101
+  label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=102+i end
  elseif count==0 then
-  label(scroll,q~="" and "No matching functions" or "Game-specific module not connected in this build.",0,0,565,32,13,C.muted)
+  label(scroll,q~="" and "Ничего не найдено" or "Модуль пока не подключён в этой версии.",0,0,565,32,13,C.muted)
  end
 end
 on(search:GetPropertyChangedSignal("Text"),render)
+on(U.InputChanged,function(i)
+ local a=activeSlider
+ if a and a.track.Parent and ((a.touch and i==a.input) or (not a.touch and i.UserInputType==Enum.UserInputType.MouseMovement)) then a.update(i.Position.X) end
+end)
+on(U.InputEnded,function(i)
+ local a=activeSlider
+ if a and ((a.touch and i==a.input) or (not a.touch and i.UserInputType==Enum.UserInputType.MouseButton1)) then activeSlider=nil; save() end
+end)
 for i,k in ipairs({"players","light","fog","fov"}) do
- qbuttons[k]=btn(dock,({"ESP","Light","Fog","FOV"})[i],5+(i-1)*69,5,65,32,function() change(k) end)
+ qbuttons[k]=btn(dock,({"ESP","Свет","Туман","FOV"})[i],5+(i-1)*69,5,65,32,function() change(k) end)
 end
 local function drag(frame,handle)
  local start,orig,touch,active
@@ -262,6 +304,8 @@ drag(base,head); drag(dock,dock)
 cleanup=function()
  if not alive then return end
  alive=false; save()
+ R:UnbindFromRenderStep(fovBinding)
+ listLayout:Destroy(); gridLayout:Destroy()
  for g in pairs(own) do restore(g) end
  for o in pairs(marks) do clearMark(o) end
  for _,c in ipairs(con) do c:Disconnect() end
@@ -277,7 +321,7 @@ task.spawn(function()
   task.wait(1)
   if not alive then break end
   safe(updateMarks)
-  safe(function() local r=me.Character and role(me.Character); who.Text="Role: "..(r or "unknown") end)
+  safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
  end
 end)
-log("Client initialized; game-specific integration unverified.")
+log("Клиент запущен. Игровые модули ещё не проверены.")
