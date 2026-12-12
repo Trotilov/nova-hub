@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.1.3
+-- NOVA HUB /// FORSAKEN v0.1.4
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -90,14 +90,16 @@ local function mark(o,color,health)
   m={h=new("Highlight",markFolder,{Adornee=o,FillTransparency=1,OutlineTransparency=0.15,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})}
   marks[o]=m
  end
- m.h.OutlineColor=color
- local part=o:IsA("BasePart") and o or o:FindFirstChild("Head") or o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true)
+ if m.h.OutlineColor~=color then m.h.OutlineColor=color end
+ local part
+ if health then part=o:IsA("BasePart") and o or o:FindFirstChild("Head") or o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true) end
  if health and part then
   if not m.b then
    m.b=new("BillboardGui",markFolder,{Adornee=part,Size=UDim2.fromOffset(50,16),StudsOffset=Vector3.new(0,2.8,0),AlwaysOnTop=true,MaxDistance=450})
    m.t=new("TextLabel",m.b,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamBold,TextColor3=C.white,TextStrokeTransparency=0.25})
   end
-  m.b.Adornee=part; m.t.Text=tostring(math.ceil(health))
+  if m.b.Adornee~=part then m.b.Adornee=part end
+  local txt=tostring(math.ceil(health)); if m.t.Text~=txt then m.t.Text=txt end
  elseif m.b then m.b:Destroy(); m.b=nil; m.t=nil end
 end
 local function role(o)
@@ -110,7 +112,54 @@ local function role(o)
  end
  return nil
 end
+-- Cache candidate names; avoid full map traversal on periodic UI updates.
+local itemNames={
+ medkit="medkits",medickit="medkits",medkitpickup="medkits",
+ gear="gears",gearpickup="gears",cog="gears",
+ gift="gifts",present="gifts",eventgift="gifts",
+ giftpickup="gifts",presentpickup="gifts",eventgiftpickup="gifts"
+}
+local itemCache={}
+local cachedMap=nil
+local mapLinks={}
+local scanEpoch=0
+local function resetItemCache()
+ scanEpoch=scanEpoch+1
+ for _,c in ipairs(mapLinks) do c:Disconnect() end
+ table.clear(mapLinks)
+ table.clear(itemCache)
+ cachedMap=nil
+end
+local function cacheItem(o)
+ if not (o:IsA("Model") or o:IsA("BasePart")) then return end
+ local n=string.lower(o.Name):gsub("[%s_%-]","")
+ if itemNames[n] then itemCache[o]=n end
+end
+local function syncItemCache()
+ local map=(cfg.medkits or cfg.gears or cfg.gifts) and (W:FindFirstChild("Map") or W:FindFirstChild("GameMap")) or nil
+ if map==cachedMap then return end
+ resetItemCache()
+ if not map then return end
+ cachedMap=map
+ local epoch=scanEpoch
+ mapLinks[1]=map.DescendantAdded:Connect(cacheItem)
+ mapLinks[2]=map.DescendantRemoving:Connect(function(o) itemCache[o]=nil; clearMark(o) end)
+ task.spawn(function()
+  local stack={map}
+  local count=0
+  while alive and epoch==scanEpoch and #stack>0 do
+   local o=table.remove(stack)
+   if o==map or o:IsDescendantOf(map) then
+    if o~=map then cacheItem(o) end
+    for _,child in ipairs(o:GetChildren()) do stack[#stack+1]=child end
+   end
+   count=count+1
+   if count>=80 then count=0; R.Heartbeat:Wait() end
+  end
+ end)
+end
 local function updateMarks()
+ syncItemCache()
  local keep={}
  local character=me.Character
  local origin=character and character:FindFirstChild("HumanoidRootPart")
@@ -149,19 +198,17 @@ local function updateMarks()
    end
   end
  end
- -- Exact-name, best-effort detection of replicated item models; unverified on the new patch.
- if cfg.medkits or cfg.gears or cfg.gifts then
-  local map=W:FindFirstChild("Map") or W:FindFirstChild("GameMap")
-  if map then
-   for _,o in ipairs(map:GetDescendants()) do
-    if (o:IsA("Model") or o:IsA("BasePart")) and not keep[o.Parent] then
-     local n=string.lower(o.Name):gsub("[%s_%-]","")
-     local col
-     if cfg.medkits and (n=="medkit" or n=="medickit" or n=="medkitpickup") then col=Color3.fromRGB(245,245,245)
-     elseif cfg.gears and (n=="gear" or n=="gearpickup" or n=="cog") then col=Color3.fromRGB(255,190,60)
-     elseif cfg.gifts and collectibleGift(o,n) then col=Color3.fromRGB(192,100,255) end
-     if col then mark(o,col,nil); keep[o]=true end
-    end
+ -- Only revisit cached candidates; preserve existing gift validation.
+ if cachedMap then
+  for o,n in pairs(itemCache) do
+   if not o.Parent or not o:IsDescendantOf(cachedMap) then
+    itemCache[o]=nil
+   elseif not keep[o.Parent] then
+    local col
+    if cfg.medkits and itemNames[n]=="medkits" then col=Color3.fromRGB(245,245,245)
+    elseif cfg.gears and itemNames[n]=="gears" then col=Color3.fromRGB(255,190,60)
+    elseif cfg.gifts and itemNames[n]=="gifts" and collectibleGift(o,n) then col=Color3.fromRGB(192,100,255) end
+    if col then mark(o,col,nil); keep[o]=true end
    end
   end
  end
@@ -199,7 +246,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.1.3",593,12,70,28,14,C.red,true)
+label(head,"v0.1.4",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -269,7 +316,7 @@ local function add(d,index)
   local fill=new("Frame",track,{Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1),BackgroundColor3=C.red,BorderSizePixel=0}); corner(fill,6)
   local function update(x)
    cfg[sk]=math.floor(lo+math.clamp((x-track.AbsolutePosition.X)/math.max(track.AbsoluteSize.X,1),0,1)*(hi-lo)+.5)
-   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk])..(sk=="angle" and "°" or "%"); safe(visual); save()
+   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk])..(sk=="angle" and "°" or "%"); safe(visual)
   end
   track.InputBegan:Connect(function(i)
    if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
@@ -328,6 +375,7 @@ drag(base,head); drag(dock,dock)
 cleanup=function()
  if not alive then return end
  alive=false; save()
+ resetItemCache()
  R:UnbindFromRenderStep(fovBinding)
  listLayout:Destroy(); gridLayout:Destroy()
  for g in pairs(own) do restore(g) end
