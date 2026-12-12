@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.1.2
+-- NOVA HUB /// FORSAKEN v0.1.3
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -112,6 +112,30 @@ local function role(o)
 end
 local function updateMarks()
  local keep={}
+ local character=me.Character
+ local origin=character and character:FindFirstChild("HumanoidRootPart")
+ local inRound=character and role(character)~=nil
+ local function distant(o)
+  local target=o:FindFirstChild("HumanoidRootPart") or o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true)
+  if not origin or not target then return false end
+  local dist=(target.Position-origin.Position).Magnitude
+  -- Hysteresis prevents HP blinking near the threshold.
+  return dist >= ((marks[o] and marks[o].b) and 27 or 30)
+ end
+ local function collectibleGift(o,n)
+  if not inRound then return false end
+  local a=o
+  while a and a~=W do
+   local key=string.lower(a.Name)
+   if string.find(key,"lobby",1,true) or string.find(key,"decor",1,true) then return false end
+   a=a.Parent
+  end
+  if n=="giftpickup" or n=="presentpickup" or n=="eventgiftpickup" then return true end
+  if n~="gift" and n~="present" and n~="eventgift" then return false end
+  local prompt=o:FindFirstChildWhichIsA("ProximityPrompt",true)
+  if prompt and prompt.Enabled then return true end
+  return false
+ end
  if cfg.players or cfg.hp then
   for _,p in ipairs(P:GetPlayers()) do
    local o=p.Character
@@ -120,7 +144,7 @@ local function updateMarks()
     if h and h.Health>0 then
      local r=role(o)
      local color=r=="killer" and Color3.fromRGB(255,65,80) or r=="survivor" and Color3.fromRGB(80,230,135) or Color3.fromRGB(235,235,235)
-     mark(o,color,cfg.hp and h.Health or nil); marks[o].h.Enabled=cfg.players; keep[o]=true
+     mark(o,color,cfg.hp and distant(o) and h.Health or nil); marks[o].h.Enabled=cfg.players; keep[o]=true
     end
    end
   end
@@ -133,9 +157,9 @@ local function updateMarks()
     if (o:IsA("Model") or o:IsA("BasePart")) and not keep[o.Parent] then
      local n=string.lower(o.Name):gsub("[%s_%-]","")
      local col
-     if cfg.medkits and (n=="medkit" or n=="medic kit" or n=="medkitpickup") then col=Color3.fromRGB(245,245,245)
+     if cfg.medkits and (n=="medkit" or n=="medickit" or n=="medkitpickup") then col=Color3.fromRGB(245,245,245)
      elseif cfg.gears and (n=="gear" or n=="gearpickup" or n=="cog") then col=Color3.fromRGB(255,190,60)
-     elseif cfg.gifts and (n=="gift" or n=="present" or n=="giftpickup") then col=Color3.fromRGB(192,100,255) end
+     elseif cfg.gifts and collectibleGift(o,n) then col=Color3.fromRGB(192,100,255) end
      if col then mark(o,col,nil); keep[o]=true end
     end
    end
@@ -175,7 +199,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.1.2",593,12,70,28,14,C.red,true)
+label(head,"v0.1.3",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -197,10 +221,10 @@ local defs={
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
  {"Подсветка игроков","Цвет зависит от распознанной роли","ESP","players"},
- {"Цифры здоровья","Маленькие значения HP","ESP","hp"},
+ {"Цифры здоровья","Только издалека (от 30 стад.)","ESP","hp"},
  {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
- {"Подарки","Экспериментальное распознавание","ESP","gifts"}
+ {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"}
 }
 local names={Dashboard="Главная",ESP="Подсветка",Visuals="Графика",Generators="Генераторы",Killers="Убийцы",Survivors="Выжившие",Utility="Утилиты",Settings="Настройки"}
 local function lower(t)
