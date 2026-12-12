@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.2.1
+-- NOVA HUB /// FORSAKEN v0.2.2
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -169,7 +169,12 @@ local function genInfo(o)
  if name:find("fakegenerator",1,true) or name:find("hallucinationgenerator",1,true) then fake=true end
  if type(fake)~="boolean" then fake=nil end
  local done=genValue(o,{"Completed","IsCompleted","Finished","IsFinished","Repaired","IsRepaired"})
- if type(done)~="boolean" then done=nil end
+ if type(done)~="boolean" then
+  done=nil
+  local current=genValue(o,{"CompletedPuzzles","PuzzlesCompleted","TasksCompleted","CompletedTasks"})
+  local total=genValue(o,{"TotalPuzzles","RequiredPuzzles","TotalTasks","RequiredTasks"})
+  if type(current)=="number" and type(total)=="number" and total>0 then done=current>=total end
+ end
  local typ=genValue(o,{"PuzzleType","GeneratorType","MinigameType","Puzzle","Minigame"})
  local t=norm(typ or o.Name)
  local icon="?"
@@ -196,7 +201,7 @@ local function genMark(o,fake,done,icon)
    m.g=new("BillboardGui",markFolder,{Adornee=part,Size=UDim2.fromOffset(86,22),StudsOffset=Vector3.new(0,4,0),AlwaysOnTop=true,MaxDistance=600})
    m.gt=new("TextLabel",m.g,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextSize=13,Font=Enum.Font.GothamBold,TextStrokeTransparency=.25})
   end
-  local txt=icon..(done==true and "  ГОТОВ" or fake==true and "  ФЕЙК" or fake==nil and "  ?" or "")
+  local txt=icon..(done==true and "  ГОТОВ" or fake==true and "  ФЕЙК" or fake==nil and icon~="?" and "  ?" or "")
   if m.gt.Text~=txt then m.gt.Text=txt end
   m.gt.TextColor3=color
  elseif m.g then m.g:Destroy(); m.g=nil; m.gt=nil end
@@ -241,6 +246,13 @@ local function syncItemCache()
   end
  end)
 end
+local lastGenReport=""
+local function publishGenReport(report)
+ lastGenReport=report
+ print("[NOVA GEN] "..report)
+ if type(setclipboard)=="function" then pcall(setclipboard,report) end
+ return "Отчёт готов; доступен в меню и консоли"
+end
 local function inspectGenerator()
  local c=me.Character
  local root=c and c:FindFirstChild("HumanoidRootPart")
@@ -282,13 +294,167 @@ local function inspectGenerator()
    end
   end
  end
- local report=table.concat(lines,"\n")
- print("[NOVA GEN] "..report)
- if type(setclipboard)=="function" then
-  local ok=pcall(setclipboard,report)
-  if ok then return "Снимок скопирован и выведен в консоль" end
+ return publishGenReport(table.concat(lines,"\n"))
+end
+-- Capture only visible puzzle-related UI, on explicit request.
+local function inspectPuzzle()
+ local lines={}
+ local roots={}
+ local function visible(o)
+  local a=o
+  while a and a~=pg do
+   if a:IsA("GuiObject") and not a.Visible then return false end
+   if a:IsA("LayerCollector") and not a.Enabled then return false end
+   a=a.Parent
+  end
+  return a==pg
  end
- return "Снимок выведен в консоль: [NOVA GEN]"
+ local function puzzleName(o)
+  local n=norm(o.Name)
+  return n:find("generator",1,true) or n:find("puzzle",1,true) or n:find("minigame",1,true) or n:find("numberlink",1,true)
+ end
+ for _,layer in ipairs(pg:GetChildren()) do
+  if layer~=gui and layer:IsA("ScreenGui") and layer.Enabled then
+   local stack={layer}; local count=0
+   while #stack>0 and count<4000 do
+    local o=table.remove(stack); count=count+1
+    if visible(o) then
+     if puzzleName(o) then roots[#roots+1]=o
+     else for _,child in ipairs(o:GetChildren()) do stack[#stack+1]=child end end
+    end
+   end
+  end
+ end
+ if #roots==0 then
+  return publishGenReport("Открытый интерфейс головоломки по названию не найден. Нужен скриншот самой головоломки.")
+ end
+ for _,root in ipairs(roots) do
+  lines[#lines+1]="UI: "..root:GetFullName()
+  local stack={root}; local count=0
+  while #stack>0 and #lines<100 and count<1200 do
+   local o=table.remove(stack); count=count+1
+   if visible(o) then
+    if o:IsA("GuiObject") then
+     local p,z=o.AbsolutePosition,o.AbsoluteSize
+     local t=o.ClassName.." "..o.Name.." pos="..math.floor(p.X)..","..math.floor(p.Y).." size="..math.floor(z.X)..","..math.floor(z.Y)
+     if o:IsA("TextLabel") or o:IsA("TextButton") then t=t.." text="..string.sub(o.Text,1,60) end
+     lines[#lines+1]=t
+    end
+    for _,child in ipairs(o:GetChildren()) do stack[#stack+1]=child end
+   end
+  end
+  if #lines>=100 then break end
+ end
+ return publishGenReport(table.concat(lines,"\n"))
+end
+-- Pure Numberlink solver. Input is 7 rows of 7 integer tokens; 0 = empty.
+-- No in-game input or remote calls. Non-crossing paths; unused cells are allowed.
+local function solveDots(text)
+ local board,ends={},{}
+ local rowCount=0
+ for line in text:gmatch("[^\r\n]+") do
+  local row={}
+  for token in line:gmatch("%S+") do
+   local n=tonumber(token)
+   if not n or n%1~=0 or n<0 or n>15 then return nil,"Допустимы числа 0–15" end
+   row[#row+1]=n
+  end
+  if #row~=7 then return nil,"В каждой строке должно быть 7 чисел" end
+  rowCount=rowCount+1
+  for _,n in ipairs(row) do
+   board[#board+1]=n
+   if n>0 then ends[n]=ends[n] or {}; ends[n][#ends[n]+1]=#board end
+  end
+ end
+ if rowCount~=7 then return nil,"Нужно ровно 7 строк" end
+ local pairsList={}
+ for n,e in pairs(ends) do
+  if #e~=2 then return nil,"Число "..n.." должно встречаться дважды" end
+  pairsList[#pairsList+1]={id=n,a=e[1],b=e[2]}
+ end
+ if #pairsList==0 then return nil,"Нет пар для соединения" end
+ local function dist(a,b)
+  return math.abs(math.floor((a-1)/7)-math.floor((b-1)/7))+math.abs((a-1)%7-(b-1)%7)
+ end
+ table.sort(pairsList,function(a,b) local da,db=dist(a.a,a.b),dist(b.a,b.b); if da==db then return a.id<b.id end; return da<db end)
+ local adjacent={}
+ for i=1,49 do
+  local a={}
+  if (i-1)%7>0 then a[#a+1]=i-1 end
+  if (i-1)%7<6 then a[#a+1]=i+1 end
+  if i>7 then a[#a+1]=i-7 end
+  if i<=42 then a[#a+1]=i+7 end
+  adjacent[i]=a
+ end
+ local routes={}
+ local nodes=0
+ local start=os.clock()
+ local limit=false
+ local function reachable(a,b)
+  local q={a}; local seen={[a]=true}; local head=1
+  while head<=#q do
+   local u=q[head]; head=head+1
+   if u==b then return true end
+   for _,v in ipairs(adjacent[u]) do
+    if not seen[v] and (board[v]==0 or v==b) then seen[v]=true; q[#q+1]=v end
+   end
+  end
+  return false
+ end
+ local searchPair
+ searchPair=function(index)
+  if index>#pairsList then return true end
+  if limit then return false end
+  for i=index,#pairsList do
+   local p=pairsList[i]; if not reachable(p.a,p.b) then return false end
+  end
+  local p=pairsList[index]
+  local route={p.a}
+  local function walk(u)
+   nodes=nodes+1
+   if nodes>30000 or os.clock()-start>0.25 then limit=true; return false end
+   if u==p.b then
+    routes[p.id]=table.clone(route)
+    if searchPair(index+1) then return true end
+    routes[p.id]=nil
+    return false
+   end
+   if not reachable(u,p.b) then return false end
+   local nexts={}
+   for _,v in ipairs(adjacent[u]) do if board[v]==0 or v==p.b then nexts[#nexts+1]=v end end
+   table.sort(nexts,function(a,b) return dist(a,p.b)<dist(b,p.b) end)
+   for _,v in ipairs(nexts) do
+    local empty=board[v]==0
+    if empty then board[v]=p.id end
+    route[#route+1]=v
+    if walk(v) then return true end
+    route[#route]=nil
+    if empty then board[v]=0 end
+    if limit then return false end
+   end
+   return false
+  end
+  return walk(p.a)
+ end
+ if not searchPair(1) then return nil,limit and "Лимит поиска; решение не установлено" or "Решение не найдено" end
+ return board,routes
+end
+local function dotsReport(input)
+ local board,info=solveDots(input)
+ if not board then return info end
+ local out={}
+ for r=0,6 do
+  local row={}
+  for c=1,7 do row[c]=tostring(board[r*7+c]) end
+  out[#out+1]=table.concat(row," ")
+ end
+ for id,route in pairs(info) do
+  local points={}
+  for _,i in ipairs(route) do points[#points+1]=math.floor((i-1)/7)+1 .. "," .. ((i-1)%7+1) end
+  out[#out+1]=tostring(id)..": "..table.concat(points," > ")
+ end
+ publishGenReport(table.concat(out,"\n"))
+ return "Решение рассчитано; см. отчёт"
 end
 local function updateMarks()
  syncItemCache()
@@ -388,7 +554,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.2.1",593,12,70,28,14,C.red,true)
+label(head,"v0.2.2",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -490,12 +656,31 @@ render=function()
   local countGen=0
   for _,n in pairs(itemCache) do if n=="@generator" then countGen=countGen+1 end end
   label(scroll,"Кандидатов в кэше: "..countGen.."  |  ? — тип или статус неизвестен",0,0,565,24,12,C.muted).LayoutOrder=101
-  local status
+  local status,reportBox
+  local function showResult(ok,result)
+   if status and status.Parent then status.Text=ok and result or "Ошибка: "..tostring(result) end
+   if reportBox and reportBox.Parent then reportBox.Text=lastGenReport end
+  end
   local inspect=btn(scroll,"Диагностика ближайшего генератора",0,0,565,36,function()
-   local ok,result=pcall(inspectGenerator)
-   if status then status.Text=ok and result or "Ошибка диагностики: "..tostring(result) end
+   showResult(pcall(inspectGenerator))
   end); inspect.LayoutOrder=102
   status=label(scroll,"Подойди к генератору и нажми кнопку",0,0,565,24,12,C.muted); status.LayoutOrder=103
+  local puzzle=btn(scroll,"Снимок головоломки через 5 секунд",0,0,565,36,function()
+   status.Text="Открой головоломку за 5 секунд"
+   base.Visible=false
+   task.delay(5,function()
+    if alive and gui.Parent then showResult(pcall(inspectPuzzle)) end
+   end)
+  end); puzzle.LayoutOrder=104
+  reportBox=new("TextBox",scroll,{Size=UDim2.new(1,0,0,170),LayoutOrder=105,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,Text=lastGenReport,PlaceholderText="Здесь появится отчёт",TextWrapped=true,TextSize=11,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(reportBox)
+  local copy=btn(scroll,"Копировать последний отчёт",0,0,565,32,function()
+   if type(setclipboard)=="function" then local ok=pcall(setclipboard,lastGenReport); status.Text=ok and "Отчёт скопирован" or "Не удалось скопировать" else status.Text="Буфер недоступен; отчёт также в консоли" end
+  end); copy.LayoutOrder=106
+  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=107
+  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=108,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
+  local solve=btn(scroll,"Рассчитать маршрут точек (тест)",0,0,565,36,function()
+   showResult(pcall(dotsReport,input.Text))
+  end); solve.LayoutOrder=109
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
    for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
