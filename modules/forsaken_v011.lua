@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.1.4
+-- NOVA HUB /// FORSAKEN v0.1.5
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -192,8 +192,13 @@ local function updateMarks()
     local h=o:FindFirstChildOfClass("Humanoid")
     if h and h.Health>0 then
      local r=role(o)
-     local color=r=="killer" and Color3.fromRGB(255,65,80) or r=="survivor" and Color3.fromRGB(80,230,135) or Color3.fromRGB(235,235,235)
-     mark(o,color,cfg.hp and distant(o) and h.Health or nil); marks[o].h.Enabled=cfg.players; keep[o]=true
+     if r=="killer" or r=="survivor" then
+      local health=cfg.hp and r=="survivor" and distant(o) and h.Health or nil
+      if cfg.players or health then
+       local color=r=="killer" and Color3.fromRGB(255,65,80) or Color3.fromRGB(80,230,135)
+       mark(o,color,health); marks[o].h.Enabled=cfg.players; keep[o]=true
+      end
+     end
     end
    end
   end
@@ -246,7 +251,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.1.4",593,12,70,28,14,C.red,true)
+label(head,"v0.1.5",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -267,8 +272,8 @@ local defs={
  {"Цветовой фильтр","Приглушённые цвета","Visuals","filter","saturation",0,70},
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
- {"Подсветка игроков","Цвет зависит от распознанной роли","ESP","players"},
- {"Цифры здоровья","Только издалека (от 30 стад.)","ESP","hp"},
+ {"Подсветка игроков","Только убийцы и выжившие","ESP","players"},
+ {"Цифры здоровья","Только выжившие издалека","ESP","hp"},
  {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
  {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"}
