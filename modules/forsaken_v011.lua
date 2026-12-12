@@ -1,0 +1,283 @@
+-- NOVA HUB /// FORSAKEN v0.1.1
+-- Client visual build. No server remotes or game-specific combat adapters.
+local P=game:GetService("Players")
+local L=game:GetService("Lighting")
+local W=game:GetService("Workspace")
+local U=game:GetService("UserInputService")
+local H=game:GetService("HttpService")
+local me=P.LocalPlayer
+local pg=me:WaitForChild("PlayerGui")
+local previous=pg:FindFirstChild("NOVA_Forsaken")
+if previous then
+ local s=previous:FindFirstChild("Shutdown")
+ if s and s:IsA("BindableEvent") then s:Fire(); task.wait() else previous:Destroy() end
+end
+local function new(c,p,a)
+ local o=Instance.new(c)
+ for k,v in pairs(a or {}) do o[k]=v end
+ o.Parent=p
+ return o
+end
+local C={bg=Color3.fromRGB(14,12,16),panel=Color3.fromRGB(25,22,27),row=Color3.fromRGB(35,30,36),red=Color3.fromRGB(245,43,64),white=Color3.fromRGB(245,242,244),muted=Color3.fromRGB(166,157,166),line=Color3.fromRGB(70,48,55)}
+local function corner(o,r) new("UICorner",o,{CornerRadius=UDim.new(0,r or 8)}) end
+local function border(o,col) new("UIStroke",o,{Color=col or C.line,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
+local alive=true
+local con={}
+local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
+local configPath="NOVA_forsaken_v011.json"
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,players=false,hp=false,medkits=false,gears=false,gifts=false,brightness=25,saturation=25,angle=90}
+local defaults=table.clone(cfg)
+if type(readfile)=="function" then
+ pcall(function()
+  local v=H:JSONDecode(readfile(configPath))
+  for k,d in pairs(defaults) do if type(v[k])==type(d) then cfg[k]=v[k] end end
+ end)
+end
+cfg.brightness=math.clamp(cfg.brightness,0,50)
+cfg.saturation=math.clamp(cfg.saturation,0,70)
+cfg.angle=math.clamp(cfg.angle,60,120)
+local function save() if type(writefile)=="function" then pcall(function() writefile(configPath,H:JSONEncode(cfg)) end) end end
+local gui=new("ScreenGui",pg,{Name="NOVA_Forsaken",ResetOnSpawn=false,DisplayOrder=70,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local stop=new("BindableEvent",gui,{Name="Shutdown"})
+local errors={}
+local function log(t) table.insert(errors,1,os.date("%H:%M:%S").." "..t); if #errors>20 then table.remove(errors) end end
+local own={}
+local function set(g,o,k,v)
+ own[g]=own[g] or {}; local b=own[g]
+ b[o]=b[o] or {}; if b[o][k]==nil then b[o][k]=o[k] end
+ if o[k]~=v then o[k]=v end
+end
+local function restore(g)
+ for o,props in pairs(own[g] or {}) do for k,v in pairs(props) do pcall(function() o[k]=v end) end end
+ own[g]=nil
+end
+local fx=new("ColorCorrectionEffect",L,{Name="NOVA_Color",Enabled=false})
+local function visual()
+ if cfg.light then
+  set("light",L,"Ambient",Color3.fromRGB(165,165,165))
+  set("light",L,"OutdoorAmbient",Color3.fromRGB(170,170,170))
+  set("light",L,"Brightness",2+cfg.brightness/50)
+ else restore("light") end
+ if cfg.fog then
+  set("fog",L,"FogEnd",100000)
+  for _,v in ipairs(L:GetChildren()) do if v:IsA("Atmosphere") then set("fog",v,"Density",0); set("fog",v,"Haze",0) end end
+ else restore("fog") end
+ if cfg.shadows then set("shadows",L,"GlobalShadows",false) else restore("shadows") end
+ if cfg.fov and W.CurrentCamera then set("camera",W.CurrentCamera,"FieldOfView",cfg.angle) else restore("camera") end
+ fx.Enabled=cfg.light or cfg.filter
+ fx.Brightness=cfg.light and cfg.brightness/200 or 0
+ fx.Saturation=cfg.filter and -cfg.saturation/100 or 0
+end
+local marks={}
+local markFolder=new("Folder",gui,{Name="NOVA_Marks"})
+local function clearMark(o)
+ local m=marks[o]; if not m then return end
+ if m.h then m.h:Destroy() end
+ if m.b then m.b:Destroy() end
+ marks[o]=nil
+end
+local function mark(o,color,health)
+ local m=marks[o]
+ if not m then
+  m={h=new("Highlight",markFolder,{Adornee=o,FillTransparency=1,OutlineTransparency=0.15,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})}
+  marks[o]=m
+ end
+ m.h.OutlineColor=color
+ local part=o:IsA("BasePart") and o or o:FindFirstChild("Head") or o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true)
+ if health and part then
+  if not m.b then
+   m.b=new("BillboardGui",markFolder,{Adornee=part,Size=UDim2.fromOffset(50,16),StudsOffset=Vector3.new(0,2.8,0),AlwaysOnTop=true,MaxDistance=450})
+   m.t=new("TextLabel",m.b,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamBold,TextColor3=C.white,TextStrokeTransparency=0.25})
+  end
+  m.b.Adornee=part; m.t.Text=tostring(math.ceil(health))
+ elseif m.b then m.b:Destroy(); m.b=nil; m.t=nil end
+end
+local function role(o)
+ local a=o
+ while a and a~=W do
+  local n=string.lower(a.Name)
+  if n=="killers" or n=="killer" then return "killer" end
+  if n=="survivors" or n=="survivor" then return "survivor" end
+  a=a.Parent
+ end
+ return nil
+end
+local function updateMarks()
+ local keep={}
+ if cfg.players or cfg.hp then
+  for _,p in ipairs(P:GetPlayers()) do
+   local o=p.Character
+   if p~=me and o and o:IsA("Model") then
+    local h=o:FindFirstChildOfClass("Humanoid")
+    if h and h.Health>0 then
+     local r=role(o)
+     local color=r=="killer" and Color3.fromRGB(255,65,80) or r=="survivor" and Color3.fromRGB(80,230,135) or Color3.fromRGB(235,235,235)
+     mark(o,color,cfg.hp and h.Health or nil); marks[o].h.Enabled=cfg.players; keep[o]=true
+    end
+   end
+  end
+ end
+ -- Exact-name, best-effort detection of replicated item models; unverified on the new patch.
+ if cfg.medkits or cfg.gears or cfg.gifts then
+  local map=W:FindFirstChild("Map") or W:FindFirstChild("GameMap")
+  if map then
+   for _,o in ipairs(map:GetDescendants()) do
+    if (o:IsA("Model") or o:IsA("BasePart")) and not keep[o.Parent] then
+     local n=string.lower(o.Name):gsub("[%s_%-]","")
+     local col
+     if cfg.medkits and (n=="medkit" or n=="medic kit" or n=="medkitpickup") then col=Color3.fromRGB(245,245,245)
+     elseif cfg.gears and (n=="gear" or n=="gearpickup" or n=="cog") then col=Color3.fromRGB(255,190,60)
+     elseif cfg.gifts and (n=="gift" or n=="present" or n=="giftpickup") then col=Color3.fromRGB(192,100,255) end
+     if col then mark(o,col,nil); keep[o]=true end
+    end
+   end
+  end
+ end
+ for o in pairs(marks) do if not keep[o] or not o.Parent then clearMark(o) end end
+end
+local function safe(fn) local ok,e=pcall(fn); if not ok then log(tostring(e)) end end
+local base=new("Frame",gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(760,360),BackgroundColor3=C.bg,BorderSizePixel=0})
+corner(base,14); border(base,C.red)
+local sc=new("UIScale",base,{Scale=1})
+local function fit()
+ local v=W.CurrentCamera and W.CurrentCamera.ViewportSize or Vector2.new(850,400)
+ sc.Scale=math.min(1,math.max(.2,math.min((v.X-20)/760,(v.Y-24)/360)))
+end
+local vc
+local function camera()
+ if vc then vc:Disconnect() end
+ restore("camera")
+ if W.CurrentCamera then vc=W.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
+ fit(); safe(visual)
+end
+on(W:GetPropertyChangedSignal("CurrentCamera"),camera); camera()
+local function label(p,t,x,y,w,h,size,col,bold)
+ return new("TextLabel",p,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Text=t,TextSize=size or 14,TextColor3=col or C.white,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+end
+local function btn(p,t,x,y,w,h,f)
+ local b=new("TextButton",p,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.row,Text=t,TextColor3=C.white,Font=Enum.Font.GothamMedium,TextSize=13,BorderSizePixel=0})
+ corner(b); b.Activated:Connect(f); return b
+end
+local head=new("Frame",base,{Size=UDim2.fromOffset(760,54),BackgroundColor3=Color3.fromRGB(48,13,22),BorderSizePixel=0})
+corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(92,18,30),C.bg)})
+label(head,"NOVA",15,5,80,27,24,C.white,true)
+label(head,"HUB ///",94,5,130,27,24,C.red,true)
+label(head,"FORSAKEN  /  CLIENT BUILD",16,31,245,17,10,C.muted)
+label(head,"v0.1.1",593,12,70,28,14,C.red,true)
+local who=label(head,"Role: --",275,12,300,28,13,C.muted)
+local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
+corner(dock,10); border(dock,C.red)
+local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
+btn(head,"—",676,10,34,34,function() base.Visible=false end)
+local cleanup
+btn(head,"×",716,10,34,34,function() cleanup() end)
+local side=new("Frame",base,{Position=UDim2.fromOffset(0,54),Size=UDim2.fromOffset(154,306),BackgroundColor3=Color3.fromRGB(19,15,20),BorderSizePixel=0})
+local search=new("TextBox",side,{Position=UDim2.fromOffset(9,8),Size=UDim2.fromOffset(136,30),Text="",PlaceholderText="Search...",ClearTextOnFocus=false,BackgroundColor3=C.row,TextColor3=C.white,PlaceholderColor3=C.muted,Font=Enum.Font.Gotham,TextSize=13}); corner(search)
+local title=label(base,"Dashboard",169,57,580,30,19,C.white,true)
+local scroll=new("ScrollingFrame",base,{Position=UDim2.fromOffset(164,92),Size=UDim2.fromOffset(586,258),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.red,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y})
+new("UIListLayout",scroll,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+new("UIPadding",scroll,{PaddingRight=UDim.new(0,8),PaddingBottom=UDim.new(0,6)})
+local defs={
+ {"Fullbright","Local brightness","Visuals","light","brightness",0,50},
+ {"Remove Fog","Local atmosphere","Visuals","fog"},
+ {"Color Filter","Muted colors","Visuals","filter","saturation",0,70},
+ {"Extended FOV","Camera angle, no stretch","Visuals","fov","angle",60,120},
+ {"Reduce Shadows","Local graphics setting","Visuals","shadows"},
+ {"Player outlines","Replicated player characters; roles inferred","ESP","players"},
+ {"HP labels","Small numbers; separate from outlines","ESP","hp"},
+ {"Medkit ESP","Experimental exact-name detection","ESP","medkits"},
+ {"Gear ESP","Experimental exact-name detection","ESP","gears"},
+ {"Gift ESP","Experimental exact-name detection","ESP","gifts"}
+}
+local tabs={}
+local tab="Dashboard"
+local render
+local qbuttons={}
+local function refreshQuick()
+ for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
+end
+local function change(k)
+ cfg[k]=not cfg[k]; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
+end
+for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
+ tabs[n]=btn(side,n,9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
+end
+local function add(d)
+ local name,desc,section,key,sk,lo,hi=table.unpack(d)
+ local row=new("Frame",scroll,{Size=UDim2.new(1,0,0,sk and 74 or 51),BackgroundColor3=C.panel,BorderSizePixel=0})
+ corner(row); border(row)
+ label(row,name,10,4,460,24,14,C.white,true)
+ label(row,desc,10,27,455,18,11,C.muted)
+ local b=btn(row,"",516,9,49,28,function() change(key) end)
+ b.BackgroundColor3=cfg[key] and C.red or Color3.fromRGB(64,60,68)
+ local dot=new("Frame",b,{Position=UDim2.fromOffset(cfg[key] and 25 or 4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.white,BorderSizePixel=0}); corner(dot,20)
+ if sk then
+  local value=label(row,tostring(cfg[sk]),515,48,55,20,12,C.red,true)
+  local track=btn(row,"",12,52,486,12,function() end)
+  local fill=new("Frame",track,{Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1),BackgroundColor3=C.red,BorderSizePixel=0}); corner(fill,6)
+  local function update(x)
+   cfg[sk]=math.floor(lo+math.clamp((x-track.AbsolutePosition.X)/math.max(track.AbsoluteSize.X,1),0,1)*(hi-lo)+.5)
+   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk]); safe(visual); save()
+  end
+  track.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then update(i.Position.X) end end)
+  track.InputChanged:Connect(function(i) if i.UserInputType==Enum.UserInputType.Touch then update(i.Position.X) end end)
+ end
+end
+render=function()
+ for _,o in ipairs(scroll:GetChildren()) do if o:IsA("GuiObject") then o:Destroy() end end
+ local q=string.lower(search.Text)
+ title.Text=q=="" and tab or "Search results"
+ for n,b in pairs(tabs) do b.BackgroundColor3=n==tab and Color3.fromRGB(100,22,34) or C.row end
+ local count=0
+ for _,d in ipairs(defs) do
+  if (q~="" and string.find(string.lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then add(d); count=count+1 end
+ end
+ if tab=="Settings" and q=="" then
+  local b=btn(scroll,"Reset and restore visuals",0,0,565,36,function()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
+  end); b.LayoutOrder=100
+  label(scroll,type(writefile)=="function" and "Local config: available" or "Local config: unavailable; session only",0,0,565,24,12,C.muted).LayoutOrder=101
+  for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=102+i end
+ elseif count==0 then
+  label(scroll,q~="" and "No matching functions" or "Game-specific module not connected in this build.",0,0,565,32,13,C.muted)
+ end
+end
+on(search:GetPropertyChangedSignal("Text"),render)
+for i,k in ipairs({"players","light","fog","fov"}) do
+ qbuttons[k]=btn(dock,({"ESP","Light","Fog","FOV"})[i],5+(i-1)*69,5,65,32,function() change(k) end)
+end
+local function drag(frame,handle)
+ local start,orig,touch,active
+ on(handle.InputBegan,function(i)
+  if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then start=i.Position; orig=frame.Position; touch=i.UserInputType==Enum.UserInputType.Touch and i or nil; active=true end
+ end)
+ on(U.InputChanged,function(i)
+  if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseMovement)) then
+   local d=i.Position-start; frame.Position=UDim2.new(orig.X.Scale,orig.X.Offset+d.X,orig.Y.Scale,orig.Y.Offset+d.Y)
+  end
+ end)
+ on(U.InputEnded,function(i) if i==touch or i.UserInputType==Enum.UserInputType.MouseButton1 then active=false end end)
+end
+drag(base,head); drag(dock,dock)
+cleanup=function()
+ if not alive then return end
+ alive=false; save()
+ for g in pairs(own) do restore(g) end
+ for o in pairs(marks) do clearMark(o) end
+ for _,c in ipairs(con) do c:Disconnect() end
+ if vc then vc:Disconnect() end
+ fx:Destroy(); gui:Destroy()
+end
+on(stop.Event,cleanup)
+on(U.InputBegan,function(i,p) if not p and i.KeyCode==Enum.KeyCode.Insert then base.Visible=not base.Visible end end)
+on(L.ChildAdded,function(o) if o:IsA("Atmosphere") and cfg.fog then task.defer(function() if alive then safe(visual) end end) end end)
+safe(visual); safe(updateMarks); render(); refreshQuick()
+task.spawn(function()
+ while alive do
+  task.wait(1)
+  if not alive then break end
+  safe(updateMarks)
+  safe(function() local r=me.Character and role(me.Character); who.Text="Role: "..(r or "unknown") end)
+ end
+end)
+log("Client initialized; game-specific integration unverified.")
