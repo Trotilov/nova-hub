@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.2.2
+-- NOVA HUB /// FORSAKEN v0.2.3
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -297,6 +297,97 @@ local function inspectGenerator()
  return publishGenReport(table.concat(lines,"\n"))
 end
 -- Capture only visible puzzle-related UI, on explicit request.
+local blobBusy=false
+local function blobVisible(o)
+ local a=o
+ while a and a~=pg do
+  if a:IsA("GuiObject") and not a.Visible then return false end
+  if a:IsA("LayerCollector") and not a.Enabled then return false end
+  a=a.Parent
+ end
+ return a==pg
+end
+local function readBlob()
+ local puzzle=pg:FindFirstChild("PuzzleUI")
+ if not puzzle or not blobVisible(puzzle) then return nil,"Открой Blob Numberlink" end
+ local blobs=puzzle:FindFirstChild("Blobs",true)
+ if not blobs or not blobVisible(blobs) then return nil,"Открыта другая головоломка" end
+ local groups={}
+ for _,frame in ipairs(blobs:GetChildren()) do
+  local b=frame:FindFirstChild("Button")
+  local n=frame:FindFirstChild("Number") or (b and b:FindFirstChild("Number"))
+  if b and b:IsA("GuiButton") and n and (n:IsA("TextLabel") or n:IsA("TextButton")) and blobVisible(b) then
+   local id=tonumber(n.Text)
+   if id and id%1==0 and id>=1 and id<=15 then
+    groups[id]=groups[id] or {}
+    table.insert(groups[id],{button=b,number=n})
+   end
+  end
+ end
+ local ids={}
+ for id,pair in pairs(groups) do
+  if #pair~=2 then return nil,"Неполная пара: "..id end
+  ids[#ids+1]=id
+ end
+ if #ids==0 then return nil,"Номера не найдены" end
+ table.sort(ids)
+ return {puzzle=puzzle,blobs=blobs,groups=groups,ids=ids}
+end
+local function blobAttempt()
+ local data,why=readBlob()
+ if not data then return why end
+ local input=game:GetService("VirtualInputManager")
+ local inset=Vector2.zero
+ if data.puzzle:IsA("ScreenGui") and not data.puzzle.IgnoreGuiInset then
+  inset=game:GetService("GuiService"):GetGuiInset()
+ end
+ local function center(o) return o.AbsolutePosition+o.AbsoluteSize/2+inset end
+ local function current(pair,id)
+  if not alive or not gui.Parent or not blobVisible(data.blobs) then return false end
+  for _,entry in ipairs(pair) do
+   if not entry.button:IsDescendantOf(data.blobs) or not blobVisible(entry.button) or tonumber(entry.number.Text)~=id then return false end
+  end
+  return true
+ end
+ local down=false
+ local pos=Vector2.zero
+ local function release()
+  if down then
+   pcall(function() input:SendMouseButtonEvent(math.floor(pos.X+.5),math.floor(pos.Y+.5),0,false,game,0) end)
+   down=false
+  end
+ end
+ local sent=0
+ local ok,err=pcall(function()
+  for _,id in ipairs(data.ids) do
+   local pair=data.groups[id]
+   if not current(pair,id) then break end
+   local a,b=center(pair[1].button),center(pair[2].button)
+   if pair[1].button.AbsoluteSize.X<1 or pair[2].button.AbsoluteSize.X<1 then break end
+   pos=a
+   input:SendMouseMoveEvent(a.X,a.Y,game)
+   down=true
+   input:SendMouseButtonEvent(math.floor(a.X+.5),math.floor(a.Y+.5),0,true,game,0)
+   task.wait(.065)
+   local steps=math.clamp(math.ceil((b-a).Magnitude/24),3,18)
+   for i=1,steps do
+    if not current(pair,id) then release(); return end
+    pos=a:Lerp(b,i/steps)
+    input:SendMouseMoveEvent(pos.X,pos.Y,game)
+    task.wait(.025)
+   end
+   release()
+   sent=sent+1
+   task.wait(.12)
+  end
+ end)
+ release()
+ local msg
+ if ok then msg="Blob: отправлено "..sent.."/"..#data.ids.." пар. Проверь результат в игре."
+ else msg="Blob: ошибка ввода после "..sent.." пар: "..tostring(err) end
+ publishGenReport(msg)
+ return msg
+end
 local function inspectPuzzle()
  local lines={}
  local roots={}
@@ -554,7 +645,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.2.2",593,12,70,28,14,C.red,true)
+label(head,"v0.2.3",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -673,14 +764,28 @@ render=function()
    end)
   end); puzzle.LayoutOrder=104
   reportBox=new("TextBox",scroll,{Size=UDim2.new(1,0,0,170),LayoutOrder=105,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,Text=lastGenReport,PlaceholderText="Здесь появится отчёт",TextWrapped=true,TextSize=11,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(reportBox)
+  local blob=btn(scroll,"Blob: соединить пары (тест через 5 сек.)",0,0,565,36,function()
+   if blobBusy then status.Text="Тест уже запущен"; return end
+   blobBusy=true
+   status.Text="Открой Blob; не трогай экран во время теста"
+   base.Visible=false
+   task.delay(5,function()
+    if alive and gui.Parent and not base.Visible then
+     local ok,result=pcall(blobAttempt)
+     if ok then publishGenReport(result) else publishGenReport("Blob: "..tostring(result)) end
+     showResult(ok,result)
+    end
+    blobBusy=false
+   end)
+  end); blob.LayoutOrder=106
   local copy=btn(scroll,"Копировать последний отчёт",0,0,565,32,function()
    if type(setclipboard)=="function" then local ok=pcall(setclipboard,lastGenReport); status.Text=ok and "Отчёт скопирован" or "Не удалось скопировать" else status.Text="Буфер недоступен; отчёт также в консоли" end
-  end); copy.LayoutOrder=106
-  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=107
-  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=108,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
+  end); copy.LayoutOrder=107
+  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=108
+  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=109,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
   local solve=btn(scroll,"Рассчитать маршрут точек (тест)",0,0,565,36,function()
    showResult(pcall(dotsReport,input.Text))
-  end); solve.LayoutOrder=109
+  end); solve.LayoutOrder=110
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
    for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
