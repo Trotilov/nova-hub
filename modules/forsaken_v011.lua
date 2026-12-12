@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.1.6
+-- NOVA HUB /// FORSAKEN v0.2.0
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -37,7 +37,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,players=false,hp=false,medkits=false,gears=false,gifts=false,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -48,6 +48,7 @@ end
 cfg.brightness=math.clamp(cfg.brightness,0,50)
 cfg.saturation=math.clamp(cfg.saturation,0,70)
 cfg.angle=math.clamp(cfg.angle,60,120)
+cfg.genPalette=math.clamp(math.floor(cfg.genPalette),1,3)
 local fovBinding="NOVA_Forsaken_FOV"
 local function save() if type(writefile)=="function" then pcall(function() writefile(configPath,H:JSONEncode(cfg)) end) end end
 local gui=new("ScreenGui",pg,{Name="NOVA_Forsaken",ResetOnSpawn=false,DisplayOrder=70,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
@@ -92,6 +93,7 @@ local function clearMark(o)
  local m=marks[o]; if not m then return end
  if m.h then m.h:Destroy() end
  if m.b then m.b:Destroy() end
+ if m.g then m.g:Destroy() end
  marks[o]=nil
 end
 local function mark(o,color,health)
@@ -129,6 +131,76 @@ local itemNames={
  gift="gifts",present="gifts",eventgift="gifts",
  giftpickup="gifts",presentpickup="gifts",eventgiftpickup="gifts"
 }
+local function norm(v)
+ return string.lower(tostring(v)):gsub("[^%w]","")
+end
+local function generatorName(n)
+ return n=="generator" or n=="fakegenerator" or n=="hallucinationgenerator"
+  or n:match("^generator%d+$") or n:match("^fakegenerator%d+$")
+  or n=="dotgenerator" or n=="blobgenerator" or n=="geargenerator" or n=="lockgenerator"
+  or n=="generatordot" or n=="generatorblob" or n=="generatorgear" or n=="generatorlock"
+  or n=="numberlinkgenerator" or n=="blobnumberlinkgenerator"
+end
+local function generatorModel(o,map)
+ if not o:IsA("Model") then return false end
+ if generatorName(norm(o.Name)) then
+  local a=o.Parent
+  while a and a~=map do
+   if a:IsA("Model") and generatorName(norm(a.Name)) then return false end
+   a=a.Parent
+  end
+  return true
+ end
+ local parent=o.Parent
+ return parent and parent:IsA("Folder") and norm(parent.Name)=="generators"
+end
+local function genValue(o,keys)
+ for _,k in ipairs(keys) do
+  local v=o:GetAttribute(k)
+  if v~=nil then return v end
+  local child=o:FindFirstChild(k)
+  if child and (child:IsA("BoolValue") or child:IsA("StringValue") or child:IsA("NumberValue") or child:IsA("IntValue")) then return child.Value end
+ end
+ return nil
+end
+local function genInfo(o)
+ local fake=genValue(o,{"IsFake","Fake","IsHallucination"})
+ local name=norm(o.Name)
+ if name:find("fakegenerator",1,true) or name:find("hallucinationgenerator",1,true) then fake=true end
+ if type(fake)~="boolean" then fake=nil end
+ local done=genValue(o,{"Completed","IsCompleted","Finished","IsFinished","Repaired","IsRepaired"})
+ if type(done)~="boolean" then done=nil end
+ local typ=genValue(o,{"PuzzleType","GeneratorType","MinigameType","Puzzle","Minigame"})
+ local t=norm(typ or o.Name)
+ local icon="?"
+ if t:find("blob",1,true) then icon="≈"
+ elseif t:find("dot",1,true) or t=="numberlink" or t=="numberlinkgenerator" then icon="●"
+ elseif t:find("gear",1,true) or t:find("cog",1,true) then icon="⚙"
+ elseif t:find("lock",1,true) then icon="◉" end
+ return fake,done,icon
+end
+local palettes={
+ {Color3.fromRGB(255,205,80),Color3.fromRGB(255,80,175),Color3.fromRGB(160,160,170)},
+ {Color3.fromRGB(75,225,255),Color3.fromRGB(255,110,60),Color3.fromRGB(150,160,170)},
+ {Color3.fromRGB(150,255,100),Color3.fromRGB(195,100,255),Color3.fromRGB(165,165,175)}
+}
+local function genMark(o,fake,done,icon)
+ local palette=palettes[cfg.genPalette] or palettes[1]
+ local color=done==true and palette[3] or fake==true and palette[2] or palette[1]
+ mark(o,color,nil)
+ local m=marks[o]
+ if cfg.genIcons then
+  local part=o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true)
+  if not part then return end
+  if not m.g then
+   m.g=new("BillboardGui",markFolder,{Adornee=part,Size=UDim2.fromOffset(86,22),StudsOffset=Vector3.new(0,4,0),AlwaysOnTop=true,MaxDistance=600})
+   m.gt=new("TextLabel",m.g,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextSize=13,Font=Enum.Font.GothamBold,TextStrokeTransparency=.25})
+  end
+  local txt=icon..(done==true and "  ГОТОВ" or fake==true and "  ФЕЙК" or fake==nil and "  ?" or "")
+  if m.gt.Text~=txt then m.gt.Text=txt end
+  m.gt.TextColor3=color
+ elseif m.g then m.g:Destroy(); m.g=nil; m.gt=nil end
+end
 local itemCache={}
 local cachedMap=nil
 local mapLinks={}
@@ -143,10 +215,11 @@ end
 local function cacheItem(o)
  if not (o:IsA("Model") or o:IsA("BasePart")) then return end
  local n=string.lower(o.Name):gsub("[%s_%-]","")
- if itemNames[n] then itemCache[o]=n end
+ if itemNames[n] then itemCache[o]=n
+ elseif generatorModel(o,cachedMap) then itemCache[o]="@generator" end
 end
 local function syncItemCache()
- local map=(cfg.medkits or cfg.gears or cfg.gifts) and (W:FindFirstChild("Map") or W:FindFirstChild("GameMap")) or nil
+ local map=(cfg.medkits or cfg.gears or cfg.gifts or cfg.generators) and (W:FindFirstChild("Map") or W:FindFirstChild("GameMap")) or nil
  if map==cachedMap then return end
  resetItemCache()
  if not map then return end
@@ -220,7 +293,10 @@ local function updateMarks()
     itemCache[o]=nil
    elseif not keep[o.Parent] then
     local col
-    if cfg.medkits and itemNames[n]=="medkits" then col=Color3.fromRGB(245,245,245)
+    if n=="@generator" and cfg.generators and inRound then
+     local fake,done,icon=genInfo(o)
+     if (not cfg.genHideDone or done~=true) and (cfg.genFake or fake~=true) then genMark(o,fake,done,icon); keep[o]=true end
+    elseif cfg.medkits and itemNames[n]=="medkits" then col=Color3.fromRGB(245,245,245)
     elseif cfg.gears and itemNames[n]=="gears" then col=Color3.fromRGB(255,190,60)
     elseif cfg.gifts and itemNames[n]=="gifts" and collectibleGift(o,n) then col=Color3.fromRGB(192,100,255) end
     if col then mark(o,col,nil); keep[o]=true end
@@ -263,7 +339,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.1.6",593,12,70,28,14,C.red,true)
+label(head,"v0.2.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -288,7 +364,11 @@ local defs={
  {"Цифры здоровья","Только выжившие издалека","ESP","hp"},
  {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
- {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"}
+ {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"},
+ {"Генераторы","Экспериментальное распознавание","Generators","generators"},
+ {"Значки типов","● точки / ≈ линии / ⚙ / ◉","Generators","genIcons"},
+ {"Скрывать готовые","Только подтверждённое завершение","Generators","genHideDone"},
+ {"Показывать фейковые","Только подтверждённые фейки","Generators","genFake"}
 }
 local names={Dashboard="Главная",ESP="Подсветка",Visuals="Графика",Generators="Генераторы",Killers="Убийцы",Survivors="Выжившие",Utility="Утилиты",Settings="Настройки"}
 local function lower(t)
@@ -354,7 +434,14 @@ render=function()
  for _,d in ipairs(defs) do
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then count=count+1; add(d,count) end
  end
- if tab=="Settings" and q=="" then
+ if tab=="Generators" and q=="" then
+  local pal=btn(scroll,({"Цвет: золото / розовый","Цвет: голубой / оранжевый","Цвет: лайм / фиолетовый"})[cfg.genPalette],0,0,565,36,function()
+   cfg.genPalette=cfg.genPalette%3+1; save(); safe(updateMarks); render()
+  end); pal.LayoutOrder=100
+  local countGen=0
+  for _,n in pairs(itemCache) do if n=="@generator" then countGen=countGen+1 end end
+  label(scroll,"Кандидатов в кэше: "..countGen.."  |  ? — тип или статус неизвестен",0,0,565,24,12,C.muted).LayoutOrder=101
+ elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
    for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
   end); b.LayoutOrder=100
