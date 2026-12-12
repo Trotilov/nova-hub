@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.2.0
+-- NOVA HUB /// FORSAKEN v0.2.1
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -241,6 +241,55 @@ local function syncItemCache()
   end
  end)
 end
+local function inspectGenerator()
+ local c=me.Character
+ local root=c and c:FindFirstChild("HumanoidRootPart")
+ if not root then return "Персонаж не найден" end
+ local nearest,best=nil,math.huge
+ for o,n in pairs(itemCache) do
+  if n=="@generator" and o.Parent then
+   local p=o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true)
+   if p then
+    local d=(p.Position-root.Position).Magnitude
+    if d<best then nearest,best=o,d end
+   end
+  end
+ end
+ if not nearest or best>35 then return "Подойди к генератору (до 35 стад.)" end
+ local lines={}
+ local function put(t) if #lines<45 then lines[#lines+1]=t end end
+ local function attrs(o)
+  for k,v in pairs(o:GetAttributes()) do
+   if type(v)=="number" or type(v)=="boolean" or type(v)=="string" then
+    put(o.Name.." @"..k.."="..string.sub(tostring(v),1,90))
+   end
+  end
+ end
+ local fake,done,icon=genInfo(nearest)
+ put("Generator: "..nearest.Name.." | type="..icon.." | done="..tostring(done).." | fake="..tostring(fake))
+ attrs(nearest)
+ for _,o in ipairs(nearest:GetDescendants()) do
+  if #lines>=45 then break end
+  attrs(o)
+  if o:IsA("BoolValue") or o:IsA("StringValue") or o:IsA("NumberValue") or o:IsA("IntValue") then
+   put(o.Name.."="..string.sub(tostring(o.Value),1,90))
+  elseif o:IsA("ProximityPrompt") then
+   put(o.Name.." prompt enabled="..tostring(o.Enabled))
+  elseif o:IsA("BasePart") then
+   local n=norm(o.Name)
+   if n:find("light",1,true) or n:find("progress",1,true) or n:find("bar",1,true) or n:find("indicator",1,true) then
+    put(o.Name.." RGB="..tostring(o.Color).." size="..tostring(o.Size))
+   end
+  end
+ end
+ local report=table.concat(lines,"\n")
+ print("[NOVA GEN] "..report)
+ if type(setclipboard)=="function" then
+  local ok=pcall(setclipboard,report)
+  if ok then return "Снимок скопирован и выведен в консоль" end
+ end
+ return "Снимок выведен в консоль: [NOVA GEN]"
+end
 local function updateMarks()
  syncItemCache()
  local keep={}
@@ -339,7 +388,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.2.0",593,12,70,28,14,C.red,true)
+label(head,"v0.2.1",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -441,6 +490,12 @@ render=function()
   local countGen=0
   for _,n in pairs(itemCache) do if n=="@generator" then countGen=countGen+1 end end
   label(scroll,"Кандидатов в кэше: "..countGen.."  |  ? — тип или статус неизвестен",0,0,565,24,12,C.muted).LayoutOrder=101
+  local status
+  local inspect=btn(scroll,"Диагностика ближайшего генератора",0,0,565,36,function()
+   local ok,result=pcall(inspectGenerator)
+   if status then status.Text=ok and result or "Ошибка диагностики: "..tostring(result) end
+  end); inspect.LayoutOrder=102
+  status=label(scroll,"Подойди к генератору и нажми кнопку",0,0,565,24,12,C.muted); status.LayoutOrder=103
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
    for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
