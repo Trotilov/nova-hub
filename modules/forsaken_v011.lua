@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.8.1
+-- NOVA HUB /// FORSAKEN v0.8.2
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -53,6 +53,8 @@ cfg.saturation=math.clamp(cfg.saturation,0,70)
 cfg.angle=math.clamp(cfg.angle,60,120)
 cfg.genPalette=math.clamp(math.floor(cfg.genPalette),1,3)
 cfg.noliStrength=math.clamp(cfg.noliStrength,100,200)
+-- Quarantine broken experimental adapter, even if enabled in saved settings.
+cfg.noliTurn=false
 local function validHex(v)
  return type(v)=="string" and #v==6 and v:match("^%x%x%x%x%x%x$")~=nil
 end
@@ -335,88 +337,11 @@ local objectColors={vinemodel=Color3.fromRGB(176,110,255),groundbulbmodel=Color3
 local function norm(v)
  return string.lower(tostring(v)):gsub("[^%w]","")
 end
+-- Temporarily quarantined: do not require or mutate the game Noli Config.
 local noli={}
-do
- local config,original,loading
- local state="Выключено"
- local keys={"VoidRushInitialTurnDuration","VoidRushInitialTurnMult"}
- local function identity(c)
-  if not c or role(c)~="killer" then return false end
-  if norm(c.Name)=="noli" then return true end
-  for _,k in ipairs({"ActorName","CharacterName","KillerName","Character","Killer","Actor","CharacterId","KillerId"}) do
-   local v=c:GetAttribute(k)
-   if type(v)=="string" and norm(v)=="noli" then return true end
-   local child=c:FindFirstChild(k)
-   if child and child:IsA("StringValue") and norm(child.Value)=="noli" then return true end
-  end
-  return false
- end
- function noli.detected() return identity(me.Character) end
- local function restoreConfig()
-  if config and original then
-   for _,k in ipairs(keys) do pcall(function() config[k]=original[k] end) end
-  end
-  config=nil; original=nil
- end
- local function module()
-  local storage=game:GetService("ReplicatedStorage")
-  local a=storage:FindFirstChild("Assets")
-  local k=a and a:FindFirstChild("Killers")
-  local n=k and k:FindFirstChild("Noli")
-  local m=n and n:FindFirstChild("Config")
-  return m and m:IsA("ModuleScript") and m or nil
- end
- local failedCharacter
- function noli.sync()
-  if not alive or not cfg.noliTurn then
-   restoreConfig(); failedCharacter=nil; state="Выключено"; return
-  end
-  if not noli.detected() then
-   restoreConfig(); failedCharacter=nil; state="Ожидание подтверждённого Ноли"; return
-  end
-  if failedCharacter==me.Character then return end
-  if not config then
-   if loading then return end
-   local m=module()
-   if not m then state="Config не найден"; return end
-   local character=me.Character
-   loading=true; state="Чтение Config"
-   task.spawn(function()
-    local ok,result=pcall(require,m)
-    loading=false
-    if not alive or not cfg.noliTurn or me.Character~=character or not noli.detected() then return end
-    if not ok or type(result)~="table" then
-     state="Config недоступен"; failedCharacter=character; return
-    end
-    local saved={}
-    for _,k in ipairs(keys) do
-     local v=result[k]
-     if type(v)~="number" or v<0 or v~=v or v==math.huge then
-      state="Параметры изменились"; failedCharacter=character; return
-     end
-     saved[k]=v
-    end
-    config=result; original=saved
-    noli.sync()
-   end)
-   return
-  end
-  local factor=cfg.noliStrength/100
-  local ok,err=pcall(function()
-   for _,k in ipairs(keys) do
-    local target=original[k]*factor
-    if config[k]~=target then config[k]=target end
-   end
-  end)
-  if not ok then
-   restoreConfig(); failedCharacter=me.Character; state="Config защищён или недоступен"; log("Noli: "..tostring(err))
-  else
-   state="Параметры ×"..string.format("%.2f",factor).." (эффект не подтверждён)"
-  end
- end
- function noli.status() return state end
- function noli.close() restoreConfig() end
-end
+function noli.sync() cfg.noliTurn=false end
+function noli.status() return "Void Rush: временно отключён (ошибка клиента)" end
+function noli.close() end
 local function generatorName(n)
  return n=="generator" or n=="fakegenerator" or n=="hallucinationgenerator"
   or n:match("^generator%d+$") or n:match("^fakegenerator%d+$")
@@ -1925,7 +1850,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.8.1",593,12,70,28,14,C.red,true)
+label(head,"v0.8.2",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
@@ -1945,7 +1870,6 @@ local defs={
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
  {"Guest 1337: автоблок","Только VIP; звук и анимация атаки","Survivors","guestBlock"},
- {"Ноли: поворот Void Rush","Эксперимент; только распознанный Ноли","Killers","noliTurn","noliStrength",100,200},
  {"Размытие и слепота","Включая BlindnessBlur","Visuals","blur"},
  {"Скрыть эффекты ранения","Красная вспышка и обесцвечивание","Visuals","hideInjury"},
  {"Скрыть экран смерти","Только визуальный DeathUI","Visuals","hideDeath"},
