@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.7.0
+-- NOVA HUB /// FORSAKEN v0.8.0
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -40,7 +40,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,hideInjury=false,hideDeath=false,characterObjects=false,menuX=.5,menuY=.5,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,hideInjury=false,hideDeath=false,characterObjects=false,autoPickup=false,autoStopSprint=false,menuX=.5,menuY=.5,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -1555,6 +1555,173 @@ local function updateMarks()
  end
  for o in pairs(marks) do if not keep[o] or not o.Parent then clearMark(o) end end
 end
+-- Utility adapter: names and module paths checked against Forsaken Plus v2.06.
+-- Normal nearby prompt interaction; no remote calls or movement changes.
+local util={}
+do
+ local promptService=game:GetService("ProximityPromptService")
+ local shown=setmetatable({},{__mode="k"})
+ local last=setmetatable({},{__mode="k"})
+ local holding
+ local sprint,loading,failed
+ local sprintConn
+ local sprintStatus="Выключено"
+ local pickupStatus="Выключено"
+ local killers={noli="Noli",slasher="Slasher",johndoe="John Doe",["1x1x1x1"]="1x1x1x1",c00lkidd="c00lkidd",coolkid="c00lkidd",guest666="Guest 666",nosferatu="Nosferatu",azure="Azure"}
+ local survivors={noob="Noob",shedletsky="Shedletsky",elliot="Elliot",builderman="Builderman",chance="Chance",taph="Taph",dusekkar="Dusekkar",guest1337="Guest 1337",["007n7"]="007n7",twotime="Two Time",veeronica="Veeronica",janedoe="Jane Doe",helperbot="Helperbot"}
+ function util.identity()
+  local c=me.Character; local r=c and role(c)
+  if not r then return "Вне раунда" end
+  local names=r=="killer" and killers or survivors
+  for _,k in ipairs({"ActorName","CharacterName","KillerName","SurvivorName","Character","Killer","Survivor","Actor","CharacterId"}) do
+   local v=c:GetAttribute(k)
+   if type(v)=="string" and names[norm(v)] then return names[norm(v)] end
+   local child=c:FindFirstChild(k)
+   if child and child:IsA("StringValue") and names[norm(child.Value)] then return names[norm(child.Value)] end
+  end
+  local n=norm(c.Name)
+  return names[n] or names[n:gsub("rig$","")] or (r=="killer" and "Убийца" or "Выживший")
+ end
+ local function visible(o)
+  while o and o~=pg do
+   if o:IsA("GuiObject") and not o.Visible then return false end
+   if o:IsA("LayerCollector") and not o.Enabled then return false end
+   o=o.Parent
+  end
+  return o==pg
+ end
+ function util.timer()
+  -- Never substitute a hidden timer in an ordinary public round.
+  local ok,private=pcall(function() return game.PrivateServerId~="" end)
+  if ok and private then
+   local obj=game:GetService("ReplicatedStorage"):FindFirstChild("RoundTimer")
+   local seconds=obj and obj:GetAttribute("TimeLeft")
+   if type(seconds)=="number" and seconds>=0 and seconds<86400 then
+    seconds=math.floor(seconds)
+    return string.format("%d:%02d",math.floor(seconds/60),seconds%60)
+   end
+  end
+  local root=pg:FindFirstChild("RoundTimer")
+  if root then
+   for _,o in ipairs(root:GetDescendants()) do
+    if o.Name=="Time" and o:IsA("TextLabel") and visible(o) and o.Text~="" then return o.Text end
+   end
+  end
+  return "—"
+ end
+ local function release()
+  local p=holding
+  holding=nil
+  if p then pcall(function() p:InputHoldEnd() end) end
+ end
+ local function pickupTarget(prompt)
+  local c=me.Character
+  if not c or role(c)~="survivor" or not prompt.Enabled then return end
+  local root=c:FindFirstChild("HumanoidRootPart")
+  local human=c:FindFirstChildOfClass("Humanoid")
+  if not root or not human or human.Health<=0 then return end
+  local map=W:FindFirstChild("Map") or W:FindFirstChild("GameMap")
+  local ingame=map and (map:FindFirstChild("Ingame") or map)
+  if not ingame or not prompt:IsDescendantOf(ingame) then return end
+  local a=prompt.Parent; local target
+  while a and a~=ingame do
+   if a:IsA("Tool") and a.Name~="Flag" then
+    local bp=me:FindFirstChildOfClass("Backpack")
+    if a:GetAttribute("JustDropped") or c:FindFirstChild(a.Name) or (bp and bp:FindFirstChild(a.Name)) then return end
+    if a.Parent and a.Parent:IsA("Model") and a.Parent:FindFirstChildOfClass("Humanoid") then return end
+    target=a; break
+   elseif a:IsA("Model") and norm(a.Name)=="gear" then
+    local gears=me:GetAttribute("Gears")
+    if type(gears)~="number" or gears>=5 then return end
+    target=a; break
+   end
+   a=a.Parent
+  end
+  if not target then return end
+  local p=prompt.Parent
+  local position
+  if p:IsA("Attachment") then position=p.WorldPosition
+  elseif p:IsA("BasePart") then position=p.Position
+  else local part=target:FindFirstChildWhichIsA("BasePart",true); position=part and part.Position end
+  if not position or (root.Position-position).Magnitude>math.min(4.5,prompt.MaxActivationDistance) then return end
+  return target
+ end
+ on(promptService.PromptShown,function(p) shown[p]=true end)
+ on(promptService.PromptHidden,function(p) shown[p]=nil; if holding==p then release() end end)
+ function util.pickup()
+  if not cfg.autoPickup then release(); pickupStatus="Выключено"; return end
+  if holding then return end
+  pickupStatus="Ожидание предмета рядом"
+  for p in pairs(shown) do
+   if p.Parent and (not last[p] or os.clock()-last[p]>=3) then
+    local target=pickupTarget(p)
+    if target then
+     last[p]=os.clock(); holding=p
+     local ok=pcall(function() p:InputHoldBegin() end)
+     if not ok then release(); pickupStatus="Ввод недоступен"; return end
+     pickupStatus="Подбор: "..target.Name
+     task.delay(math.max(.06,p.HoldDuration+.05),function() if holding==p then release() end end)
+     return
+    end
+   end
+  end
+ end
+ local function stopSprintWatch()
+  if sprintConn then sprintConn:Disconnect(); sprintConn=nil end
+  sprint=nil
+ end
+ function util.sync()
+  if not alive or not cfg.autoPickup then release() end
+  if not alive or not cfg.autoStopSprint then
+   stopSprintWatch(); failed=nil; sprintStatus="Выключено"; return
+  end
+  if sprint or loading or failed==me.Character then return end
+  local storage=game:GetService("ReplicatedStorage")
+  local systems=storage:FindFirstChild("Systems")
+  local char=systems and systems:FindFirstChild("Character")
+  local gameFolder=char and char:FindFirstChild("Game")
+  local mod=gameFolder and gameFolder:FindFirstChild("Sprinting")
+  if not mod or not mod:IsA("ModuleScript") then sprintStatus="Модуль спринта не найден"; failed=me.Character; return end
+  loading=true; sprintStatus="Подключение…"
+  task.spawn(function()
+   local ok,result=pcall(require,mod)
+   loading=false
+   if not alive or not cfg.autoStopSprint then return end
+   if not ok or type(result)~="table" or not result.StaminaChanged or type(result.Toggle)~="function" then
+    sprintStatus="Спринт недоступен в этом клиенте"; failed=me.Character; return
+   end
+   local latch=false
+   local success,connection=pcall(function()
+    return result.StaminaChanged:Connect(function()
+     if not alive or not cfg.autoStopSprint or not me.Character or not role(me.Character) then latch=false; return end
+     local amount=rawget(result,"Stamina")
+     if type(amount)~="number" then return end
+     if amount>1 then latch=false end
+     if amount<=1 and rawget(result,"IsSprinting")==true and not latch then
+      latch=true
+      local done=pcall(function() result:Toggle() end)
+      sprintStatus=done and "Спринт остановлен" or "Не удалось остановить спринт"
+     end
+    end)
+   end)
+   if success and connection then sprint=result; sprintConn=connection; sprintStatus="Готово: порог 1"
+   else sprintStatus="Событие спринта недоступно"; failed=me.Character end
+  end)
+ end
+ function util.status() return pickupStatus,sprintStatus end
+ function util.close() release(); stopSprintWatch() end
+ on(me.CharacterAdded,function()
+  failed=nil
+  stopSprintWatch()
+  if alive then task.defer(util.sync) end
+ end)
+ task.spawn(function()
+  while alive and gui.Parent do
+   task.wait(.2)
+   if alive and gui.Parent and cfg.autoPickup then pcall(util.pickup) end
+  end
+ end)
+end
 local function safe(fn) local ok,e=pcall(fn); if not ok then log(tostring(e)); warn("[NOVA] "..tostring(e)) end end
 local function startCameraBinding()
  R:UnbindFromRenderStep(fovBinding)
@@ -1593,7 +1760,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.7.0",593,12,70,28,14,C.red,true)
+label(head,"v0.8.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
@@ -1624,6 +1791,8 @@ local defs={
  {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
  {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"},
+ {"Автоподбор","Предметы и шестерёнки рядом","Utility","autoPickup"},
+ {"Остановить спринт при 1","Эксперимент; без изменения выносливости","Utility","autoStopSprint"},
  {"Объекты персонажей","Ловушки, постройки и NPC","ESP","characterObjects"},
  {"Генераторы","Экспериментальное распознавание","Generators","generators"},
  {"Автогенераторы","Blob / Dot / замки / шестерёнки","Generators","genAutoBlob"},
@@ -1648,9 +1817,9 @@ local showColors=false
 local showDiagnostics=false
 local activeSlider=nil
 local function change(k)
- cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); render()
+ cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(util.sync); safe(updateMarks); save(); render()
 end
-for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Settings"}) do
+for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Utility","Settings"}) do
  tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; scroll.CanvasPosition=Vector2.zero; render() end)
 end
 local function add(d,index)
@@ -1695,7 +1864,7 @@ render=function()
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (d[3]==tab)) then count=count+1; add(d,count) end
  end
  if tab=="Dashboard" and q=="" then
-  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Автогенераторы и подсветка"},{"Killers","Индивидуальные модули"},{"Settings","Сохранения и служебные инструменты"}}
+  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Автогенераторы и подсветка"},{"Killers","Индивидуальные модули"},{"Utility","Подбор, спринт и информация раунда"},{"Settings","Сохранения и служебные инструменты"}}
   for i,item in ipairs(sections) do
    local name,desc=item[1],item[2]
    local panel=btn(scroll,names[name],0,0,270,78,function()
@@ -1759,6 +1928,19 @@ render=function()
    save(); safe(updateMarks); render()
   end); reset.LayoutOrder=109
   end
+ elseif tab=="Utility" and q=="" then
+  local info=label(scroll,"",0,0,565,28,13,C.white,true); info.LayoutOrder=100
+  local p=label(scroll,"",0,0,565,28,12,C.muted); p.LayoutOrder=101
+  local st=label(scroll,"",0,0,565,28,12,C.muted); st.LayoutOrder=102
+  task.spawn(function()
+   while alive and info.Parent do
+    local a,b=util.status()
+    info.Text=util.identity().."   |   Таймер: "..util.timer()
+    p.Text="Подбор: "..(cfg.autoPickup and a or "Выключено")
+    st.Text="Спринт: "..b
+    task.wait(.5)
+   end
+  end)
  elseif tab=="Killers" and q=="" then
   local status=label(scroll,noli.status(),0,0,565,28,12,C.muted); status.LayoutOrder=100
   task.spawn(function()
@@ -1776,7 +1958,7 @@ render=function()
   end)
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); fit(); save(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(util.sync); safe(updateMarks); fit(); save(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   local expand=btn(scroll,showDiagnostics and "Диагностика разработчика  −" or "Диагностика разработчика  +",0,0,565,36,function()
@@ -1861,6 +2043,7 @@ cleanup=function()
  if not alive then return end
  alive=false; save()
  graphics.close()
+ util.close()
  noli.close()
  autoBlob.close()
  resetItemCache()
@@ -1881,6 +2064,7 @@ safe(visual)
 safe(graphics.sync)
 safe(noli.sync)
 safe(autoBlob.sync)
+safe(util.sync)
 task.defer(function() if alive and gui.Parent then safe(updateMarks) end end)
 task.spawn(function()
  while alive and gui.Parent do
@@ -1889,7 +2073,7 @@ task.spawn(function()
   safe(updateMarks)
   if cfg.blur or cfg.postfx or cfg.lowTextures or cfg.hideRagdolls or cfg.hideInjury or cfg.hideDeath then safe(graphics.sync) end
   safe(noli.sync)
-  safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(noli.detected() and "Ноли" or r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
+  safe(function() who.Text=util.identity().."  |  "..util.timer() end)
  end
 end)
 log("Клиент запущен. Игровые модули ещё не проверены.")
