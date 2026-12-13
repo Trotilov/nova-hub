@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.3.0
+-- NOVA HUB /// FORSAKEN v0.4.0
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -37,7 +37,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",dockX=-1,dockY=-1,noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -49,6 +49,17 @@ cfg.brightness=math.clamp(cfg.brightness,0,50)
 cfg.saturation=math.clamp(cfg.saturation,0,70)
 cfg.angle=math.clamp(cfg.angle,60,120)
 cfg.genPalette=math.clamp(math.floor(cfg.genPalette),1,3)
+cfg.noliStrength=math.clamp(cfg.noliStrength,100,200)
+local function validHex(v)
+ return type(v)=="string" and #v==6 and v:match("^%x%x%x%x%x%x$")~=nil
+end
+for _,k in ipairs({"killerColor","survivorColor","medkitColor","gearColor","giftColor"}) do
+ if not validHex(cfg[k]) then cfg[k]=defaults[k] end
+end
+local function espColor(k)
+ local v=cfg[k]
+ return Color3.fromRGB(tonumber(v:sub(1,2),16),tonumber(v:sub(3,4),16),tonumber(v:sub(5,6),16))
+end
 local fovBinding="NOVA_Forsaken_FOV"
 local function save() if type(writefile)=="function" then pcall(function() writefile(configPath,H:JSONEncode(cfg)) end) end end
 local gui=new("ScreenGui",pg,{Name="NOVA_Forsaken",ResetOnSpawn=false,DisplayOrder=70,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
@@ -271,6 +282,88 @@ local itemNames={
 }
 local function norm(v)
  return string.lower(tostring(v)):gsub("[^%w]","")
+end
+local noli={}
+do
+ local config,original,loading
+ local state="Выключено"
+ local keys={"VoidRushInitialTurnDuration","VoidRushInitialTurnMult"}
+ local function identity(c)
+  if not c or role(c)~="killer" then return false end
+  if norm(c.Name)=="noli" then return true end
+  for _,k in ipairs({"ActorName","CharacterName","KillerName","Character","Killer","Actor","CharacterId","KillerId"}) do
+   local v=c:GetAttribute(k)
+   if type(v)=="string" and norm(v)=="noli" then return true end
+   local child=c:FindFirstChild(k)
+   if child and child:IsA("StringValue") and norm(child.Value)=="noli" then return true end
+  end
+  return false
+ end
+ function noli.detected() return identity(me.Character) end
+ local function restoreConfig()
+  if config and original then
+   for _,k in ipairs(keys) do pcall(function() config[k]=original[k] end) end
+  end
+  config=nil; original=nil
+ end
+ local function module()
+  local storage=game:GetService("ReplicatedStorage")
+  local a=storage:FindFirstChild("Assets")
+  local k=a and a:FindFirstChild("Killers")
+  local n=k and k:FindFirstChild("Noli")
+  local m=n and n:FindFirstChild("Config")
+  return m and m:IsA("ModuleScript") and m or nil
+ end
+ local failedCharacter
+ function noli.sync()
+  if not alive or not cfg.noliTurn then
+   restoreConfig(); failedCharacter=nil; state="Выключено"; return
+  end
+  if not noli.detected() then
+   restoreConfig(); failedCharacter=nil; state="Ожидание подтверждённого Ноли"; return
+  end
+  if failedCharacter==me.Character then return end
+  if not config then
+   if loading then return end
+   local m=module()
+   if not m then state="Config не найден"; return end
+   local character=me.Character
+   loading=true; state="Чтение Config"
+   task.spawn(function()
+    local ok,result=pcall(require,m)
+    loading=false
+    if not alive or not cfg.noliTurn or me.Character~=character or not noli.detected() then return end
+    if not ok or type(result)~="table" then
+     state="Config недоступен"; failedCharacter=character; return
+    end
+    local saved={}
+    for _,k in ipairs(keys) do
+     local v=result[k]
+     if type(v)~="number" or v<0 or v~=v or v==math.huge then
+      state="Параметры изменились"; failedCharacter=character; return
+     end
+     saved[k]=v
+    end
+    config=result; original=saved
+    noli.sync()
+   end)
+   return
+  end
+  local factor=cfg.noliStrength/100
+  local ok,err=pcall(function()
+   for _,k in ipairs(keys) do
+    local target=original[k]*factor
+    if config[k]~=target then config[k]=target end
+   end
+  end)
+  if not ok then
+   restoreConfig(); failedCharacter=me.Character; state="Config защищён или недоступен"; log("Noli: "..tostring(err))
+  else
+   state="Параметры ×"..string.format("%.2f",factor).." (эффект не подтверждён)"
+  end
+ end
+ function noli.status() return state end
+ function noli.close() restoreConfig() end
 end
 local function generatorName(n)
  return n=="generator" or n=="fakegenerator" or n=="hallucinationgenerator"
@@ -857,7 +950,7 @@ local function updateMarks()
      if r=="killer" or r=="survivor" then
       local health=cfg.hp and r=="survivor" and distant(o) and h.Health or nil
       if cfg.players or health then
-       local color=r=="killer" and Color3.fromRGB(255,65,80) or Color3.fromRGB(80,230,135)
+       local color=espColor(r=="killer" and "killerColor" or "survivorColor")
        mark(o,color,health); marks[o].h.Enabled=cfg.players; keep[o]=true
       end
      end
@@ -875,9 +968,9 @@ local function updateMarks()
     if n=="@generator" and cfg.generators and inRound then
      local fake,done,icon=genInfo(o)
      if (not cfg.genHideDone or done~=true) and (cfg.genFake or fake~=true) then genMark(o,fake,done,icon); keep[o]=true end
-    elseif cfg.medkits and itemNames[n]=="medkits" then col=Color3.fromRGB(245,245,245)
-    elseif cfg.gears and itemNames[n]=="gears" then col=Color3.fromRGB(255,190,60)
-    elseif cfg.gifts and itemNames[n]=="gifts" and collectibleGift(o,n) then col=Color3.fromRGB(192,100,255) end
+    elseif cfg.medkits and itemNames[n]=="medkits" then col=espColor("medkitColor")
+    elseif cfg.gears and itemNames[n]=="gears" then col=espColor("gearColor")
+    elseif cfg.gifts and itemNames[n]=="gifts" and collectibleGift(o,n) then col=espColor("giftColor") end
     if col then mark(o,col,nil); keep[o]=true end
    end
   end
@@ -918,9 +1011,26 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.3.0",593,12,70,28,14,C.red,true)
+label(head,"v0.4.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
-local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
+local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,60),Position=UDim2.new(.5,-140,1,-70),BackgroundColor3=C.bg,BorderSizePixel=0})
+local dockHandle=label(dock,"•••     NOVA QUICK     •••",0,0,280,18,11,C.muted,true)
+dockHandle.TextXAlignment=Enum.TextXAlignment.Center
+dockHandle.Active=true
+local function placeDock()
+ local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
+ if w<1 or h<1 then return end
+ local x,y=math.max(0,w-280),math.max(0,h-60)
+ dock.Position=UDim2.fromOffset(cfg.dockX>=0 and math.clamp(cfg.dockX,0,1)*x or x/2,cfg.dockY>=0 and math.clamp(cfg.dockY,0,1)*y or math.max(0,y-10))
+end
+local function storeDock()
+ local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
+ cfg.dockX=math.clamp(dock.Position.X.Offset/math.max(1,w-280),0,1)
+ cfg.dockY=math.clamp(dock.Position.Y.Offset/math.max(1,h-60),0,1)
+ placeDock(); save()
+end
+on(gui:GetPropertyChangedSignal("AbsoluteSize"),placeDock)
+task.defer(placeDock)
 corner(dock,10); border(dock,C.red)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
@@ -939,6 +1049,7 @@ local defs={
  {"Цветовой фильтр","Приглушённые цвета","Visuals","filter","saturation",0,70},
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
+ {"Ноли: поворот Void Rush","Эксперимент; только распознанный Ноли","Killers","noliTurn","noliStrength",100,200},
  {"Отключить размытие","Только эффекты BlurEffect","Visuals","blur"},
  {"Упростить постобработку","Свечение, глубина резкости, лучи","Visuals","postfx"},
  {"Упростить текстуры карты","Скрыть повторяющиеся Texture","Visuals","lowTextures"},
@@ -971,7 +1082,7 @@ local function refreshQuick()
  for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
 end
 local function change(k)
- cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(updateMarks); save(); refreshQuick(); render()
+ cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(updateMarks); save(); refreshQuick(); render()
 end
 for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
  tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
@@ -996,7 +1107,7 @@ local function add(d,index)
   local fill=new("Frame",track,{Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1),BackgroundColor3=C.red,BorderSizePixel=0}); corner(fill,6)
   local function update(x)
    cfg[sk]=math.floor(lo+math.clamp((x-track.AbsolutePosition.X)/math.max(track.AbsoluteSize.X,1),0,1)*(hi-lo)+.5)
-   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk])..(sk=="angle" and "°" or "%"); safe(visual)
+   fill.Size=UDim2.fromScale((cfg[sk]-lo)/(hi-lo),1); value.Text=tostring(cfg[sk])..(sk=="angle" and "°" or "%"); if sk=="noliStrength" then safe(noli.sync) else safe(visual) end
   end
   track.InputBegan:Connect(function(i)
    if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
@@ -1017,7 +1128,30 @@ render=function()
  for _,d in ipairs(defs) do
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then count=count+1; add(d,count) end
  end
- if tab=="Visuals" and q=="" then
+ if tab=="ESP" and q=="" then
+  label(scroll,"Цвета подсветки • HEX (6 цифр)",0,0,565,26,13,C.muted,true).LayoutOrder=100
+  for i,item in ipairs({{"Убийцы","killerColor"},{"Выжившие","survivorColor"},{"Аптечки","medkitColor"},{"Шестерёнки","gearColor"},{"Подарки","giftColor"}}) do
+   local name,k=item[1],item[2]
+   local row=new("Frame",scroll,{Size=UDim2.new(1,0,0,40),LayoutOrder=100+i,BackgroundColor3=C.panel,BorderSizePixel=0}); corner(row)
+   label(row,name,10,5,220,30,13,C.white)
+   local preview=new("Frame",row,{Position=UDim2.new(1,-158,0,8),Size=UDim2.fromOffset(24,24),BackgroundColor3=espColor(k),BorderSizePixel=0}); corner(preview)
+   local field=new("TextBox",row,{Position=UDim2.new(1,-125,0,5),Size=UDim2.fromOffset(115,30),BackgroundColor3=C.row,Text="#"..cfg[k],TextColor3=C.white,TextSize=14,Font=Enum.Font.Code,ClearTextOnFocus=false}); corner(field)
+   field.FocusLost:Connect(function()
+    local v=field.Text:gsub("%s",""):gsub("^#",""):upper()
+    if validHex(v) then cfg[k]=v; preview.BackgroundColor3=espColor(k); save(); safe(updateMarks) end
+    field.Text="#"..cfg[k]
+   end)
+  end
+  local reset=btn(scroll,"Вернуть стандартные цвета",0,0,565,32,function()
+   for _,k in ipairs({"killerColor","survivorColor","medkitColor","gearColor","giftColor"}) do cfg[k]=defaults[k] end
+   save(); safe(updateMarks); render()
+  end); reset.LayoutOrder=106
+ elseif tab=="Killers" and q=="" then
+  local status=label(scroll,noli.status(),0,0,565,28,12,C.muted); status.LayoutOrder=100
+  task.spawn(function()
+   while alive and status.Parent do status.Text=noli.status(); task.wait(.5) end
+  end)
+ elseif tab=="Visuals" and q=="" then
   local status=label(scroll,graphics.status(),0,0,565,26,12,C.muted); status.LayoutOrder=100
  elseif tab=="Generators" and q=="" then
   local pal=btn(scroll,({"Цвет: золото / розовый","Цвет: голубой / оранжевый","Цвет: лайм / фиолетовый"})[cfg.genPalette],0,0,565,36,function()
@@ -1092,7 +1226,7 @@ render=function()
   end); solve.LayoutOrder=112
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(updateMarks); save(); refreshQuick(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(updateMarks); placeDock(); save(); refreshQuick(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=102+i end
@@ -1110,25 +1244,30 @@ on(U.InputEnded,function(i)
  if a and ((a.touch and i==a.input) or (not a.touch and i.UserInputType==Enum.UserInputType.MouseButton1)) then activeSlider=nil; save() end
 end)
 for i,k in ipairs({"players","light","fog","fov"}) do
- qbuttons[k]=btn(dock,({"ESP","Свет","Туман","FOV"})[i],5+(i-1)*69,5,65,32,function() change(k) end)
+ qbuttons[k]=btn(dock,({"ESP","Свет","Туман","FOV"})[i],5+(i-1)*69,23,65,32,function() change(k) end)
 end
-local function drag(frame,handle)
+local function drag(frame,handle,finished)
  local start,orig,touch,active
  on(handle.InputBegan,function(i)
   if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then start=i.Position; orig=frame.Position; touch=i.UserInputType==Enum.UserInputType.Touch and i or nil; active=true end
  end)
  on(U.InputChanged,function(i)
   if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseMovement)) then
-   local d=i.Position-start; frame.Position=UDim2.new(orig.X.Scale,orig.X.Offset+d.X,orig.Y.Scale,orig.Y.Offset+d.Y)
+   local d=i.Position-start
+   if frame==dock then
+    local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
+    frame.Position=UDim2.fromOffset(math.clamp(orig.X.Offset+d.X,0,math.max(0,w-280)),math.clamp(orig.Y.Offset+d.Y,0,math.max(0,h-60)))
+   else frame.Position=UDim2.new(orig.X.Scale,orig.X.Offset+d.X,orig.Y.Scale,orig.Y.Offset+d.Y) end
   end
  end)
- on(U.InputEnded,function(i) if i==touch or i.UserInputType==Enum.UserInputType.MouseButton1 then active=false end end)
+ on(U.InputEnded,function(i) if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseButton1)) then active=false; if finished then finished() end end end)
 end
-drag(base,head); drag(dock,dock)
+drag(base,head); drag(dock,dockHandle,storeDock)
 cleanup=function()
  if not alive then return end
  alive=false; save()
  graphics.close()
+ noli.close()
  resetItemCache()
  pcall(function() R:UnbindFromRenderStep(fovBinding) end)
  listLayout:Destroy(); gridLayout:Destroy()
@@ -1145,6 +1284,7 @@ render(); refreshQuick()
 safe(startCameraBinding)
 safe(visual)
 safe(graphics.sync)
+safe(noli.sync)
 task.defer(function() if alive and gui.Parent then safe(updateMarks) end end)
 task.spawn(function()
  while alive and gui.Parent do
@@ -1152,7 +1292,8 @@ task.spawn(function()
   if not alive or not gui.Parent then break end
   safe(updateMarks)
   if cfg.blur or cfg.postfx or cfg.lowTextures or cfg.hideRagdolls then safe(graphics.sync) end
-  safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
+  safe(noli.sync)
+  safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(noli.detected() and "Ноли" or r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
  end
 end)
 log("Клиент запущен. Игровые модули ещё не проверены.")
