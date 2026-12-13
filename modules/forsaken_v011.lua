@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.2.4
+-- NOVA HUB /// FORSAKEN v0.2.5
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -163,6 +163,14 @@ local function genValue(o,keys)
  end
  return nil
 end
+local progressParts=setmetatable({},{__mode="kv"})
+local function progressPart(o)
+ local p=progressParts[o]
+ if p and p:IsDescendantOf(o) then return p end
+ p=o:FindFirstChild("Progress",true)
+ if p and p:IsA("BasePart") then progressParts[o]=p; return p end
+ return nil
+end
 local function genInfo(o)
  local fake=genValue(o,{"IsFake","Fake","IsHallucination"})
  local name=norm(o.Name)
@@ -174,6 +182,14 @@ local function genInfo(o)
   local current=genValue(o,{"CompletedPuzzles","PuzzlesCompleted","TasksCompleted","CompletedTasks"})
   local total=genValue(o,{"TotalPuzzles","RequiredPuzzles","TotalTasks","RequiredTasks"})
   if type(current)=="number" and type(total)=="number" and total>0 then done=current>=total end
+ end
+ -- Visual fallback: only a strongly green, explicitly named Progress part.
+ if done==nil then
+  local p=progressPart(o)
+  if p then
+   local c=p.Color
+   if c.G>=.7 and c.G-c.R>=.24 and c.G-c.B>=.24 then done=true end
+  end
  end
  local typ=genValue(o,{"PuzzleType","GeneratorType","MinigameType","Puzzle","Minigame"})
  local t=norm(typ or o.Name)
@@ -201,7 +217,7 @@ local function genMark(o,fake,done,icon)
    m.g=new("BillboardGui",markFolder,{Adornee=part,Size=UDim2.fromOffset(86,22),StudsOffset=Vector3.new(0,4,0),AlwaysOnTop=true,MaxDistance=600})
    m.gt=new("TextLabel",m.g,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextSize=13,Font=Enum.Font.GothamBold,TextStrokeTransparency=.25})
   end
-  local txt=icon..(done==true and "  ГОТОВ" or fake==true and "  ФЕЙК" or fake==nil and icon~="?" and "  ?" or "")
+  local txt=icon..(done==true and "  ГОТОВ" or fake==true and "  ФЕЙК" or "")
   if m.gt.Text~=txt then m.gt.Text=txt end
   m.gt.TextColor3=color
  elseif m.g then m.g:Destroy(); m.g=nil; m.gt=nil end
@@ -410,6 +426,67 @@ local function blobAttempt()
  elseif note~="" then msg=msg..". "..note end
  return msg
 end
+local manualCapture=false
+-- Read-only observation of one voluntary touch on the visible Blob puzzle.
+-- No simulated input or changes to the puzzle.
+local function captureManualBlob()
+ if manualCapture then return "Запись уже активна" end
+ local data,why=readBlob()
+ if not data then return why end
+ manualCapture=true
+ local connections={}
+ local startPoint,endPoint,tracked,started
+ local samples=0
+ local done=false
+ local inset=Vector2.zero
+ local ok,offset=pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
+ if ok then inset=offset end
+ local function near(p,shift)
+  local best,desc=math.huge,"нет"
+  for _,id in ipairs(data.ids) do
+   for i,entry in ipairs(data.groups[id]) do
+    if entry.button.Parent then
+     local c=entry.button.AbsolutePosition+entry.button.AbsoluteSize/2+shift
+     local d=(p-c).Magnitude
+     if d<best then best=d; desc=tostring(id)..":"..i end
+    end
+   end
+  end
+  return desc.." dist="..string.format("%.1f",best),best
+ end
+ local function finish(reason)
+  if done then return end
+  done=true; manualCapture=false
+  for _,c in ipairs(connections) do c:Disconnect() end
+  if not alive or not gui.Parent then return end
+  local lines={"Blob Manual: "..reason,"GuiInset="..tostring(inset),"Touch moves="..samples,"PuzzleUI.IgnoreGuiInset="..tostring(data.puzzle:IsA("ScreenGui") and data.puzzle.IgnoreGuiInset)}
+  for _,item in ipairs({{"Start",startPoint},{"End",endPoint}}) do
+   if item[2] then
+    local raw=near(item[2],Vector2.zero)
+    local shifted=near(item[2],inset)
+    lines[#lines+1]=item[1].." "..tostring(item[2]).." | raw "..raw.." | inset "..shifted
+   end
+  end
+  if started then lines[#lines+1]="Duration="..string.format("%.2f",os.clock()-started) end
+  publishGenReport(table.concat(lines,"\n"))
+ end
+ connections[#connections+1]=U.TouchStarted:Connect(function(i)
+  if tracked or not alive or not blobVisible(data.blobs) then return end
+  local p=Vector2.new(i.Position.X,i.Position.Y)
+  local _,d1=near(p,Vector2.zero)
+  local _,d2=near(p,inset)
+  if math.min(d1,d2)>28 then return end
+  tracked=i; startPoint=p; started=os.clock()
+ end)
+ connections[#connections+1]=U.TouchMoved:Connect(function(i)
+  if i==tracked then samples=samples+1 end
+ end)
+ connections[#connections+1]=U.TouchEnded:Connect(function(i)
+  if i==tracked then endPoint=Vector2.new(i.Position.X,i.Position.Y); finish("жест завершён") end
+ end)
+ task.delay(18,function() finish(tracked and "тайм-аут жеста" or "нет касания точки") end)
+ return "Соедини одну пару вручную (18 сек.)"
+end
 local function inspectPuzzle()
  local lines={}
  local roots={}
@@ -569,6 +646,42 @@ local function dotsReport(input)
  publishGenReport(table.concat(out,"\n"))
  return "Решение рассчитано; см. отчёт"
 end
+-- Parse the complete numbered 7x7 grid from the previously observed UI shape.
+local function readDots()
+ local puzzle=pg:FindFirstChild("PuzzleUI")
+ if not puzzle or not blobVisible(puzzle) then return nil,"Открой головоломку с точками" end
+ local grid=puzzle:FindFirstChild("Grid",true)
+ if not grid or not blobVisible(grid) then return nil,"Grid не найден" end
+ local cells={}
+ for _,cell in ipairs(grid:GetChildren()) do
+  local i=tonumber(cell.Name)
+  if cell:IsA("Frame") and i and i%1==0 and i>=1 and i<=49 and cell:FindFirstChild("Button") then
+   local circle=cell:FindFirstChild("Circle")
+   local n=circle and circle:FindFirstChild("Number")
+   local v=n and tonumber(n.Text) or 0
+   if not v or v<0 or v>15 or v%1~=0 then return nil,"Неизвестный номер клетки "..i end
+   cells[i]=v
+  end
+ end
+ local rows={}
+ for r=0,6 do
+  local row={}
+  for c=1,7 do
+   local v=cells[r*7+c]
+   if v==nil then return nil,"Это не поле 7×7 или оно ещё не загрузилось" end
+   row[c]=tostring(v)
+  end
+  rows[#rows+1]=table.concat(row," ")
+ end
+ return table.concat(rows,"\n")
+end
+local function readAndSolveDots()
+ local board,why=readDots()
+ if not board then return publishGenReport("Dot: "..why) end
+ local result=dotsReport(board)
+ if result~="Решение рассчитано; см. отчёт" then return publishGenReport("Dot: "..result.."\n"..board) end
+ return result
+end
 local function updateMarks()
  syncItemCache()
  local keep={}
@@ -667,7 +780,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.2.4",593,12,70,28,14,C.red,true)
+label(head,"v0.2.5",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -786,6 +899,12 @@ render=function()
    end)
   end); puzzle.LayoutOrder=104
   reportBox=new("TextBox",scroll,{Size=UDim2.new(1,0,0,170),LayoutOrder=105,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,Text=lastGenReport,PlaceholderText="Здесь появится отчёт",TextWrapped=true,TextSize=11,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(reportBox)
+  task.spawn(function()
+   while alive and reportBox.Parent do
+    if reportBox.Text~=lastGenReport then reportBox.Text=lastGenReport end
+    task.wait(.5)
+   end
+  end)
   local blob=btn(scroll,"Blob: сенсорный тест (через 5 сек.)",0,0,565,36,function()
    if blobBusy then status.Text="Тест уже запущен"; return end
    blobBusy=true
@@ -800,14 +919,33 @@ render=function()
     blobBusy=false
    end)
   end); blob.LayoutOrder=106
+  local manual=btn(scroll,"Blob: записать один ручной жест",0,0,565,36,function()
+   if manualCapture then status.Text="Запись уже активна"; return end
+   status.Text="Открой Blob за 5 секунд"
+   base.Visible=false
+   task.delay(5,function()
+    if alive and gui.Parent and not base.Visible then
+     local ok,result=pcall(captureManualBlob)
+     showResult(ok,result)
+     if not ok or not manualCapture then publishGenReport("Blob Manual: "..tostring(result)); showResult(ok,result) end
+    end
+   end)
+  end); manual.LayoutOrder=107
+  local autoRead=btn(scroll,"Dot: считать поле и решить (через 5 сек.)",0,0,565,36,function()
+   status.Text="Открой поле с точками за 5 секунд"
+   base.Visible=false
+   task.delay(5,function()
+    if alive and gui.Parent and not base.Visible then showResult(pcall(readAndSolveDots)) end
+   end)
+  end); autoRead.LayoutOrder=108
   local copy=btn(scroll,"Копировать последний отчёт",0,0,565,32,function()
    if type(setclipboard)=="function" then local ok=pcall(setclipboard,lastGenReport); status.Text=ok and "Отчёт скопирован" or "Не удалось скопировать" else status.Text="Буфер недоступен; отчёт также в консоли" end
-  end); copy.LayoutOrder=107
-  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=108
-  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=109,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
+  end); copy.LayoutOrder=109
+  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=110
+  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=111,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
   local solve=btn(scroll,"Рассчитать маршрут точек (тест)",0,0,565,36,function()
    showResult(pcall(dotsReport,input.Text))
-  end); solve.LayoutOrder=110
+  end); solve.LayoutOrder=112
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
    for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
