@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.5.1
+-- NOVA HUB /// FORSAKEN v0.5.2
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -40,7 +40,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",dockX=-1,dockY=-1,noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -1200,27 +1200,8 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.5.1",593,12,70,28,14,C.red,true)
+label(head,"v0.5.2",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
-local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,60),Position=UDim2.new(.5,-140,1,-70),BackgroundColor3=C.bg,BorderSizePixel=0})
-local dockHandle=label(dock,"•••     NOVA QUICK     •••",0,0,280,18,11,C.muted,true)
-dockHandle.TextXAlignment=Enum.TextXAlignment.Center
-dockHandle.Active=true
-local function placeDock()
- local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
- if w<1 or h<1 then return end
- local x,y=math.max(0,w-280),math.max(0,h-60)
- dock.Position=UDim2.fromOffset(cfg.dockX>=0 and math.clamp(cfg.dockX,0,1)*x or x/2,cfg.dockY>=0 and math.clamp(cfg.dockY,0,1)*y or math.max(0,y-10))
-end
-local function storeDock()
- local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
- cfg.dockX=math.clamp(dock.Position.X.Offset/math.max(1,w-280),0,1)
- cfg.dockY=math.clamp(dock.Position.Y.Offset/math.max(1,h-60),0,1)
- placeDock(); save()
-end
-on(gui:GetPropertyChangedSignal("AbsoluteSize"),placeDock)
-task.defer(placeDock)
-corner(dock,10); border(dock,C.red)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
 local cleanup
@@ -1266,16 +1247,12 @@ end
 local tabs={}
 local tab="Dashboard"
 local render
-local qbuttons={}
 local selectedEspColor="killerColor"
 local showColors=false
 local showDiagnostics=false
 local activeSlider=nil
-local function refreshQuick()
- for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
-end
 local function change(k)
- cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); refreshQuick(); render()
+ cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); render()
 end
 for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Settings"}) do
  tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; scroll.CanvasPosition=Vector2.zero; render() end)
@@ -1403,7 +1380,7 @@ render=function()
   end)
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); placeDock(); save(); refreshQuick(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   local expand=btn(scroll,showDiagnostics and "Диагностика разработчика  −" or "Диагностика разработчика  +",0,0,565,36,function()
@@ -1466,9 +1443,6 @@ on(U.InputEnded,function(i)
  local a=activeSlider
  if a and ((a.touch and i==a.input) or (not a.touch and i.UserInputType==Enum.UserInputType.MouseButton1)) then activeSlider=nil; save() end
 end)
-for i,k in ipairs({"players","light","fog","fov"}) do
- qbuttons[k]=btn(dock,({"ESP","Свет","Туман","FOV"})[i],5+(i-1)*69,23,65,32,function() change(k) end)
-end
 local function drag(frame,handle,finished)
  local start,orig,touch,active
  on(handle.InputBegan,function(i)
@@ -1477,15 +1451,12 @@ local function drag(frame,handle,finished)
  on(U.InputChanged,function(i)
   if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseMovement)) then
    local d=i.Position-start
-   if frame==dock then
-    local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
-    frame.Position=UDim2.fromOffset(math.clamp(orig.X.Offset+d.X,0,math.max(0,w-280)),math.clamp(orig.Y.Offset+d.Y,0,math.max(0,h-60)))
-   else frame.Position=UDim2.new(orig.X.Scale,orig.X.Offset+d.X,orig.Y.Scale,orig.Y.Offset+d.Y) end
+   frame.Position=UDim2.new(orig.X.Scale,orig.X.Offset+d.X,orig.Y.Scale,orig.Y.Offset+d.Y)
   end
  end)
  on(U.InputEnded,function(i) if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseButton1)) then active=false; if finished then finished() end end end)
 end
-drag(base,head); drag(dock,dockHandle,storeDock)
+drag(base,head)
 cleanup=function()
  if not alive then return end
  alive=false; save()
@@ -1504,7 +1475,7 @@ end
 on(stop.Event,cleanup)
 on(U.InputBegan,function(i,p) if not p and i.KeyCode==Enum.KeyCode.Insert then base.Visible=not base.Visible end end)
 on(L.ChildAdded,function(o) if o:IsA("Atmosphere") and cfg.fog then task.defer(function() if alive then safe(visual) end end) end end)
-render(); refreshQuick()
+render()
 safe(startCameraBinding)
 safe(visual)
 safe(graphics.sync)
