@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.5.2
+-- NOVA HUB /// FORSAKEN v0.6.0
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -712,7 +712,7 @@ do
  end
  local function setStatus(t)
   status=t
-  log("Blob: "..t)
+  log("Generator: "..t)
  end
  local function build(blobs)
   local groups={}
@@ -735,9 +735,223 @@ do
   table.sort(solution,function(a,b) return a[1]<b[1] end)
   return #solution>0 and solution or nil
  end
+ -- Additional minigames adapted from Forsaken Plus v2.06, Naiko Scripts.
+ local function flowPaths(size,pairsList,valid)
+  if type(size)~="number" or size%1~=0 or size<2 or size>10 or type(pairsList)~="table" or #pairsList<1 or #pairsList>size*size/2 then return nil end
+  local count=size*size
+  local dots,adj={},{}
+  for i,p in ipairs(pairsList) do
+   if type(p)~="table" then return nil end
+   local a,b=p[1],p[2]
+   if type(a)~="number" or type(b)~="number" or a%1~=0 or b%1~=0 or a<1 or b<1 or a>count or b>count or a==b or dots[a] or dots[b] then return nil end
+   dots[a]=i; dots[b]=i
+  end
+  for i=1,count do
+   local n={}
+   if i>size then n[#n+1]=i-size end
+   if i<=count-size then n[#n+1]=i+size end
+   if (i-1)%size>0 then n[#n+1]=i-1 end
+   if i%size~=0 then n[#n+1]=i+1 end
+   adj[i]=n
+  end
+  local rng=Random.new()
+  local function shuffle(a)
+   for i=#a,2,-1 do local j=rng:NextInteger(1,i); a[i],a[j]=a[j],a[i] end
+  end
+  local function bfs(a,b,index,used)
+   local queue={a}; local parent={[a]=0}; local head=1
+   while head<=#queue do
+    local u=queue[head]; head=head+1
+    if u==b then
+     local path={}
+     while u~=0 do table.insert(path,1,u); u=parent[u] end
+     return path
+    end
+    local neighbors=table.clone(adj[u]); shuffle(neighbors)
+    for _,v in ipairs(neighbors) do
+     if parent[v]==nil and not used[v] and (not dots[v] or dots[v]==index) then parent[v]=u; queue[#queue+1]=v end
+    end
+   end
+  end
+  for attempt=1,200 do
+   if not valid() then return nil end
+   local used,paths,order={},{},{}
+   for i=1,#pairsList do order[i]=i end
+   if attempt>1 then shuffle(order) end
+   local ok=true
+   for _,i in ipairs(order) do
+    local p=pairsList[i]; local path=bfs(p[1],p[2],i,used)
+    if not path then ok=false; break end
+    paths[i]=path; for _,v in ipairs(path) do used[v]=true end
+   end
+   if ok then return paths end
+   if attempt%8==0 then R.Heartbeat:Wait() end
+  end
+  -- Bounded backtracking fallback for boards where greedy paths conflict.
+  local used=table.clone(dots); local paths={}; local order={}
+  local function dist(a,b) return math.abs(math.floor((a-1)/size)-math.floor((b-1)/size))+math.abs((a-1)%size-(b-1)%size) end
+  for i=1,#pairsList do order[i]=i end
+  table.sort(order,function(a,b) return dist(pairsList[a][1],pairsList[a][2])<dist(pairsList[b][1],pairsList[b][2]) end)
+  local nodes=0; local deadline=os.clock()+1.2; local aborted=false
+  local function search(k)
+   if k>#order then return true end
+   local i=order[k]; local p=pairsList[i]; local route={p[1]}
+   local function walk(u)
+    nodes=nodes+1
+    if nodes>40000 or os.clock()>deadline or not valid() then aborted=true; return false end
+    if nodes%256==0 then R.Heartbeat:Wait(); if not valid() then aborted=true; return false end end
+    if u==p[2] then
+     paths[i]=table.clone(route)
+     if search(k+1) then return true end
+     paths[i]=nil; return false
+    end
+    local nexts=table.clone(adj[u])
+    table.sort(nexts,function(a,b) return dist(a,p[2])<dist(b,p[2]) end)
+    for _,v in ipairs(nexts) do
+     if not used[v] or v==p[2] then
+      local empty=used[v]==nil
+      if empty then used[v]=i end
+      route[#route+1]=v
+      if walk(v) then return true end
+      route[#route]=nil; if empty then used[v]=nil end
+      if aborted then return false end
+     end
+    end
+    return false
+   end
+   return walk(p[1])
+  end
+  if search(1) then return paths end
+ end
+ local function otherSession(c,index,id,properties,name)
+  local key=tostring(index)..":"..tostring(id)
+  if sessions[key] then return end
+  local token={}; sessions[key]=token
+  local epoch=generation; local character=me.Character
+  local function valid()
+   return alive and cfg.genAutoBlob and controller==c and generation==epoch and sessions[key]==token and me.Character==character
+  end
+  task.spawn(function()
+   local ok,err=pcall(function()
+    local function getSession()
+     local m=c:GetMinigame(name); return m and m:FromSessionId(id)
+    end
+    local session,input,renderer
+    local deadline=os.clock()+4
+    repeat
+     if not valid() then return end
+     session=getSession()
+     input=session and session.__input
+     renderer=session and session.__renderer
+     if session and (input or (name=="GearClientMinigame" and renderer)) then break end
+     task.wait(.05)
+    until os.clock()>deadline
+    if not session then setStatus("Сессия недоступна"); return end
+    local function active()
+     return valid() and getSession()==session and (not input or not input.Ended)
+    end
+    if name=="FlowClientMinigame" then
+     setStatus("Dot: поиск маршрутов")
+     local size=properties:Get("GridSize"); local pairsList=properties:Get("Pairs")
+     local board=input and input.Board
+     if not board or board.Size~=size or type(board.Paths)~="table" or type(board.__rebuild)~="function" then setStatus("Dot: доска недоступна"); return end
+     local paths=flowPaths(size,pairsList,active)
+     if not paths or not active() then if valid() then setStatus("Dot: решение не найдено; можно вручную") end; return end
+     local cells=0; for _,p in ipairs(paths) do cells=cells+#p end
+     local delay=4/math.max(cells,1)
+     for i,path in ipairs(paths) do
+      if not active() then return end
+      board.Paths[i]={}
+      for _,cell in ipairs(path) do
+       if not active() then return end
+       table.insert(board.Paths[i],cell); board:__rebuild()
+       local render=input.Renderer
+       if render and type(render.Render)=="function" then render:Render() end
+       task.wait(delay)
+      end
+     end
+     if not active() then return end
+     if type(board.IsSolved)~="function" or not board:IsSolved() or type(board.Export)~="function" then setStatus("Dot: доска не подтвердила решение"); return end
+     local result=board:Export()
+     if type(result)=="table" and active() then c:FireServer(index,id,"Submit",result); setStatus("Dot: решение отправлено") end
+    elseif name=="LockClientMinigame" then
+     setStatus("Замок: ожидание сектора")
+     local config=properties:Get("Config")
+     if type(config)~="table" or type(config.Hits)~="number" or config.Hits<1 or config.Hits>100 then setStatus("Замок: неизвестная конфигурация"); return end
+     local m=game:GetService("ReplicatedStorage"):FindFirstChild("LockBoard",true)
+     if not m or not m:IsA("ModuleScript") then setStatus("Замок: LockBoard не найден"); return end
+     local mod=require(m)
+     if not active() or type(mod)~="table" or type(mod.new)~="function" then return end
+     local board=mod.new(config)
+     local callbacks=input and input.Callbacks
+     local onPress=callbacks and callbacks.OnPress
+     if type(onPress)~="function" then setStatus("Замок: обработчик нажатия недоступен"); return end
+     local endTime=os.clock()+60; local last
+     while active() and os.clock()<endTime do
+      local state=properties:Get("State")
+      if type(state)=="table" and type(state.Presses)=="number" then
+       board:Apply(state)
+       if board:IsBroken() then return end
+       if state.Presses~=last and board:IsOnTarget(board:AngleAt(W:GetServerTimeNow())) then
+        last=state.Presses
+        onPress()
+        setStatus("Замок: нажатие "..tostring(last+1).."/"..config.Hits)
+        local waitUntil=os.clock()+1.5
+        repeat
+         task.wait()
+         if not active() then return end
+         local latest=properties:Get("State")
+         if type(latest)=="table" and latest.Presses~=last then break end
+        until os.clock()>waitUntil
+        local latest=properties:Get("State")
+        if type(latest)~="table" or latest.Presses==last then setStatus("Замок: нет подтверждения; продолжи вручную"); return end
+       end
+      end
+      R.Heartbeat:Wait()
+     end
+    elseif name=="GearClientMinigame" then
+     setStatus("Шестерёнки: проверка инвентаря")
+     local m=game:GetService("ReplicatedStorage"):FindFirstChild("GearsClientHandler",true)
+     if not m or not m:IsA("ModuleScript") then setStatus("Шестерёнки: инвентарь неизвестен"); return end
+     local handler=require(m)
+     if not active() or type(handler)~="table" or type(handler.Get)~="function" then return end
+     local count=handler:Get()
+     if type(count)~="number" or count<1 then setStatus("Нужна шестерёнка"); return end
+     if not renderer or type(renderer.SetProgress)~="function" then setStatus("Шестерёнки: интерфейс недоступен"); return end
+     local untilTime=os.clock()+2
+     while active() and os.clock()<untilTime do
+      if renderer.__flying and not renderer.__flight then break end
+      task.wait(.05)
+     end
+     if not active() then return end
+     local turns=tonumber(properties:Get("Turns"))
+     if not turns or turns<1 or turns>100 then setStatus("Шестерёнки: неизвестное число оборотов"); return end
+     local degrees=turns*360
+     local duration=math.clamp(degrees/1080,1.2,3)
+     local start=os.clock(); local previous=0
+     repeat
+      R.Heartbeat:Wait()
+      if not active() then return end
+      local p=math.clamp((os.clock()-start)/duration,0,1)
+      renderer:SetProgress(p,(p-previous)*degrees); previous=p
+     until previous>=1
+     if active() then
+      if type(renderer.Spin)=="function" then renderer:Spin() end
+      c:FireServer(index,id,"Screwed"); setStatus("Шестерёнка: завершение отправлено")
+     end
+    end
+   end)
+   if not ok and valid() then setStatus("Ошибка "..name..": "..tostring(err)) end
+  end)
+ end
  local function startSession(c,index,id,properties)
   if not alive or not cfg.genAutoBlob or controller~=c or type(properties)~="table" or type(properties.Get)~="function" then return end
   if properties:Get("FixerUserId")~=me.UserId then return end
+  if type(c.GetMinigameIndex)=="function" then
+   for _,name in ipairs({"FlowClientMinigame","LockClientMinigame","GearClientMinigame"}) do
+    if c:GetMinigameIndex(name)==index then otherSession(c,index,id,properties,name); return end
+   end
+  end
   local expected=type(c.GetMinigameIndex)=="function" and c:GetMinigameIndex("ConnectClientMinigame")
   if type(expected)=="number" and expected~=index then return end
   local blobs=properties:Get("Blobs")
@@ -834,7 +1048,7 @@ do
     registerHook=hookR; unregisterHook=hookU
     c.RegisterProperties=hookR
     c.UnregisterProperties=hookU
-    setStatus("Готово — открой Blob")
+    setStatus("Готово — открой головоломку")
    end)
    installing=false
    if not ok and alive and cfg.genAutoBlob and generation==epoch then
@@ -1200,7 +1414,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.5.2",593,12,70,28,14,C.red,true)
+label(head,"v0.6.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
@@ -1230,7 +1444,7 @@ local defs={
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
  {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"},
  {"Генераторы","Экспериментальное распознавание","Generators","generators"},
- {"Авто Blob","Новый метод Forsaken Plus; 4 сек.","Generators","genAutoBlob"},
+ {"Автогенераторы","Blob / Dot / замки / шестерёнки","Generators","genAutoBlob"},
  {"Значки типов","● точки / ≈ линии / ⚙ / ◉","Generators","genIcons"},
  {"Скрывать готовые","Только подтверждённое завершение","Generators","genHideDone"},
  {"Показывать фейковые","Только подтверждённые фейки","Generators","genFake"}
@@ -1299,7 +1513,7 @@ render=function()
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (d[3]==tab)) then count=count+1; add(d,count) end
  end
  if tab=="Dashboard" and q=="" then
-  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Авто Blob и настройки генераторов"},{"Killers","Индивидуальные модули"},{"Settings","Сохранения и служебные инструменты"}}
+  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Автогенераторы и подсветка"},{"Killers","Индивидуальные модули"},{"Settings","Сохранения и служебные инструменты"}}
   for i,item in ipairs(sections) do
    local name,desc=item[1],item[2]
    local panel=btn(scroll,names[name],0,0,270,78,function()
