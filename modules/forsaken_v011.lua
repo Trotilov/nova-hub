@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.6.0
+-- NOVA HUB /// FORSAKEN v0.6.1
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -787,41 +787,94 @@ do
    if ok then return paths end
    if attempt%8==0 then R.Heartbeat:Wait() end
   end
-  -- Bounded backtracking fallback for boards where greedy paths conflict.
-  local used=table.clone(dots); local paths={}; local order={}
-  local function dist(a,b) return math.abs(math.floor((a-1)/size)-math.floor((b-1)/size))+math.abs((a-1)%size-(b-1)%size) end
-  for i=1,#pairsList do order[i]=i end
-  table.sort(order,function(a,b) return dist(pairsList[a][1],pairsList[a][2])<dist(pairsList[b][1],pairsList[b][2]) end)
-  local nodes=0; local deadline=os.clock()+1.2; local aborted=false
-  local function search(k)
-   if k>#order then return true end
-   local i=order[k]; local p=pairsList[i]; local route={p[1]}
-   local function walk(u)
-    nodes=nodes+1
-    if nodes>40000 or os.clock()>deadline or not valid() then aborted=true; return false end
-    if nodes%256==0 then R.Heartbeat:Wait(); if not valid() then aborted=true; return false end end
-    if u==p[2] then
-     paths[i]=table.clone(route)
-     if search(k+1) then return true end
-     paths[i]=nil; return false
+  -- Two-ended constrained search, adapted from Forsaken Plus BuildFlowSolution
+  -- (Naiko Scripts). Yield periodically and abandon a closed session.
+  local function solveChains(randomize)
+   local owner=table.clone(dots)
+   local done,chains={},{}
+   for i,p in ipairs(pairsList) do chains[i]={{p[1]},{p[2]}} end
+   local nodes=0
+   local deadline=os.clock()+1.6
+   local aborted=false
+   local answer
+   local function tip(i,side)
+    local chain=chains[i][side]; return chain[#chain]
+   end
+   local function moves(i,side)
+    local result={}; local target=tip(i,3-side)
+    for _,cell in ipairs(adj[tip(i,side)]) do
+     if cell==target then result[#result+1]={cell,true}
+     elseif not owner[cell] then result[#result+1]={cell,false} end
     end
-    local nexts=table.clone(adj[u])
-    table.sort(nexts,function(a,b) return dist(a,p[2])<dist(b,p[2]) end)
-    for _,v in ipairs(nexts) do
-     if not used[v] or v==p[2] then
-      local empty=used[v]==nil
-      if empty then used[v]=i end
-      route[#route+1]=v
-      if walk(v) then return true end
-      route[#route]=nil; if empty then used[v]=nil end
-      if aborted then return false end
+    return result
+   end
+   local function reachable(i)
+    local start,target=tip(i,1),tip(i,2)
+    local seen={[start]=true}; local q={start}; local head=1
+    while head<=#q do
+     local u=q[head]; head=head+1
+     for _,v in ipairs(adj[u]) do
+      if not seen[v] and (not owner[v] or v==target) then
+       if v==target then return true end
+       seen[v]=true; q[#q+1]=v
+      end
      end
     end
     return false
    end
-   return walk(p[1])
+   local function search()
+    nodes=nodes+1
+    if nodes>250000 then aborted=true; return false end
+    if nodes%64==1 then
+     if os.clock()>deadline or not valid() then aborted=true; return false end
+     if nodes%256==1 then R.Heartbeat:Wait(); if not valid() then aborted=true; return false end end
+    end
+    local bestIndex,bestSide,bestMoves
+    local remaining=0
+    for i=1,#pairsList do
+     if not done[i] then
+      remaining=remaining+1
+      if not reachable(i) then return false end
+      for side=1,2 do
+       local list=moves(i,side)
+       if #list==0 then return false end
+       if not bestMoves or #list<#bestMoves then bestIndex,bestSide,bestMoves=i,side,list end
+      end
+     end
+    end
+    if remaining==0 then
+     answer={}
+     for i,chain in ipairs(chains) do
+      local path=table.clone(chain[1])
+      for j=#chain[2],1,-1 do path[#path+1]=chain[2][j] end
+      answer[i]=path
+     end
+     return true
+    end
+    if randomize then shuffle(bestMoves) end
+    local i,side=bestIndex,bestSide
+    for _,move in ipairs(bestMoves) do
+     local cell,complete=move[1],move[2]
+     if complete then
+      done[i]=true
+      local found=search()
+      done[i]=nil
+      if found then return true end
+     else
+      local chain=chains[i][side]
+      owner[cell]=i; chain[#chain+1]=cell
+      local found=search()
+      chain[#chain]=nil; owner[cell]=nil
+      if found then return true end
+     end
+     if aborted then return false end
+    end
+    return false
+   end
+   search()
+   return answer
   end
-  if search(1) then return paths end
+  return solveChains(false) or (valid() and solveChains(true) or nil)
  end
  local function otherSession(c,index,id,properties,name)
   local key=tostring(index)..":"..tostring(id)
@@ -852,9 +905,19 @@ do
     end
     if name=="FlowClientMinigame" then
      setStatus("Dot: поиск маршрутов")
-     local size=properties:Get("GridSize"); local pairsList=properties:Get("Pairs")
-     local board=input and input.Board
-     if not board or board.Size~=size or type(board.Paths)~="table" or type(board.__rebuild)~="function" then setStatus("Dot: доска недоступна"); return end
+     local size,pairsList,board
+     local readyUntil=os.clock()+3
+     repeat
+      if not valid() then return end
+      session=getSession()
+      input=session and session.__input
+      board=input and input.Board
+      size=properties:Get("GridSize")
+      pairsList=properties:Get("Pairs")
+      if board and not input.Ended and type(size)=="number" and board.Size==size and type(pairsList)=="table" and #pairsList>0 and type(board.Paths)=="table" then break end
+      task.wait(.05)
+     until os.clock()>readyUntil
+     if not board or input.Ended or board.Size~=size or type(pairsList)~="table" or #pairsList==0 or type(board.Paths)~="table" then setStatus("Dot: доска не готова"); return end
      local paths=flowPaths(size,pairsList,active)
      if not paths or not active() then if valid() then setStatus("Dot: решение не найдено; можно вручную") end; return end
      local cells=0; for _,p in ipairs(paths) do cells=cells+#p end
@@ -864,12 +927,14 @@ do
       board.Paths[i]={}
       for _,cell in ipairs(path) do
        if not active() then return end
-       table.insert(board.Paths[i],cell); board:__rebuild()
+       table.insert(board.Paths[i],cell)
+       if type(board.__rebuild)=="function" then board:__rebuild() end
        local render=input.Renderer
        if render and type(render.Render)=="function" then render:Render() end
        task.wait(delay)
       end
      end
+     task.wait(.2)
      if not active() then return end
      if type(board.IsSolved)~="function" or not board:IsSolved() or type(board.Export)~="function" then setStatus("Dot: доска не подтвердила решение"); return end
      local result=board:Export()
@@ -1414,7 +1479,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.6.0",593,12,70,28,14,C.red,true)
+label(head,"v0.6.1",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
