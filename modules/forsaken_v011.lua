@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.4.0
+-- NOVA HUB /// FORSAKEN v0.4.1
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -588,6 +588,7 @@ local function blobAttempt()
  if data.puzzle:IsA("ScreenGui") and not data.puzzle.IgnoreGuiInset then
   inset=game:GetService("GuiService"):GetGuiInset()
  end
+ -- Manual sample: IgnoreGuiInset=true, 16 move events in 0.32 s.
  local function center(o) return o.AbsolutePosition+o.AbsoluteSize/2+inset end
  local function current(pair,id)
   if not alive or not gui.Parent or not blobVisible(data.blobs) then return false end
@@ -602,7 +603,7 @@ local function blobAttempt()
   local parts={}
   for _,o in ipairs(lines:GetDescendants()) do
    if o:IsA("GuiObject") and blobVisible(o) then
-    parts[#parts+1]=o.ClassName..":"..o.Name..":"..tostring(o.Position)..":"..tostring(o.Size)..":"..tostring(o.Rotation)
+    parts[#parts+1]=o.ClassName..":"..o.Name..":"..tostring(o.AbsolutePosition)..":"..tostring(o.AbsoluteSize)..":"..tostring(o.Rotation)
    end
   end
   table.sort(parts)
@@ -622,7 +623,13 @@ local function blobAttempt()
   end
  end
  local sent,changed=0,0
+ local counts={start=0,move=0,finish=0}
  local note=""
+ local links={}
+ -- Observe whether the client actually receives the emitted touch events.
+ links[1]=U.TouchStarted:Connect(function() counts.start=counts.start+1 end)
+ links[2]=U.TouchMoved:Connect(function() counts.move=counts.move+1 end)
+ links[3]=U.TouchEnded:Connect(function() counts.finish=counts.finish+1 end)
  local ok,err=pcall(function()
   for _,id in ipairs(data.ids) do
    local pair=data.groups[id]
@@ -630,31 +637,53 @@ local function blobAttempt()
    local before=lineState()
    local a,b=center(pair[1].button),center(pair[2].button)
    if pair[1].button.AbsoluteSize.X<1 or pair[2].button.AbsoluteSize.X<1 then note="Точки скрыты"; break end
+   local mid=false
+   local baseStart,baseMove,baseEnd=counts.start,counts.move,counts.finish
+   local function observe()
+    local v=lineState()
+    if before~=nil and v~=nil and v~=before then mid=true end
+   end
    pos=a
    down=true
    event(Enum.UserInputState.Begin.Value,a)
-   task.wait(.12)
-   local steps=math.clamp(math.ceil((b-a).Magnitude/12),8,32)
-   for i=1,steps do
+   local began=os.clock()
+   for i=1,16 do
+    -- Advance no faster than the observed manual swipe, with distinct frames.
+    repeat R.Heartbeat:Wait() until os.clock()-began>=i*.02 or not alive
     if not current(pair,id) then release(); note="Поле изменилось во время жеста"; return end
-    pos=a:Lerp(b,i/steps)
+    pos=a:Lerp(b,i/16)
     event(Enum.UserInputState.Change.Value,pos)
-    task.wait(.03)
+    observe()
    end
-   task.wait(.10)
+   R.Heartbeat:Wait()
+   observe()
    release()
    sent=sent+1
-   task.wait(.35)
+   task.wait(.25)
    if not current(pair,id) then note="Поле изменилось после жеста; проверь прогресс"; break end
    local after=lineState()
-   if before~=nil and after~=nil and before~=after then changed=changed+1
-   else note="Нет подтверждённого изменения линий после пары "..id; break end
+   if before~=nil and after~=nil and before~=after then
+    changed=changed+1
+   else
+    if counts.start==baseStart and counts.move==baseMove and counts.finish==baseEnd then
+     note="Клиент не зарегистрировал события Touch"
+    elseif mid then
+     note="Линия менялась при касании, но результат не сохранился"
+    else
+     note="События Touch есть, но линия не изменилась"
+    end
+    note=note.." (пара "..id..")"
+    break
+   end
+   touchId=touchId+1
   end
  end)
  if down then pcall(release) end
- local msg="Blob Touch: жестов "..sent.."/"..#data.ids..", изменений линий "..changed
- if not ok then msg=msg..". Ошибка: "..tostring(err)
- elseif note~="" then msg=msg..". "..note end
+ for _,c in ipairs(links) do c:Disconnect() end
+ local msg="Blob v2: жестов "..sent.."/"..#data.ids..", изменений линий "..changed
+ msg=msg.."\nTouch begin/move/end: "..counts.start.."/"..counts.move.."/"..counts.finish
+ if not ok then msg=msg.."\nОшибка: "..tostring(err)
+ elseif note~="" then msg=msg.."\n"..note end
  return msg
 end
 local manualCapture=false
@@ -1011,7 +1040,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.4.0",593,12,70,28,14,C.red,true)
+label(head,"v0.4.1",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,60),Position=UDim2.new(.5,-140,1,-70),BackgroundColor3=C.bg,BorderSizePixel=0})
 local dockHandle=label(dock,"•••     NOVA QUICK     •••",0,0,280,18,11,C.muted,true)
@@ -1183,7 +1212,7 @@ render=function()
     task.wait(.5)
    end
   end)
-  local blob=btn(scroll,"Blob: сенсорный тест (через 5 сек.)",0,0,565,36,function()
+  local blob=btn(scroll,"Blob: соединить пары v2 (через 5 сек.)",0,0,565,36,function()
    if blobBusy then status.Text="Тест уже запущен"; return end
    blobBusy=true
    status.Text="Открой Blob; не трогай экран во время теста"
