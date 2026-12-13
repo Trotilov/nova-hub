@@ -1,4 +1,7 @@
--- NOVA HUB /// FORSAKEN v0.4.2
+-- NOVA HUB /// FORSAKEN v0.5.0
+-- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
+-- Original credit: Forsaken Plus Made by Naiko Scripts.
+-- This adaptation is open source; retain the original credits in copies.
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -37,7 +40,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",dockX=-1,dockY=-1,noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",dockX=-1,dockY=-1,noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -686,6 +689,163 @@ local function blobAttempt()
  elseif note~="" then msg=msg.."\n"..note end
  return msg
 end
+-- Connect/Blob adapter, based on Forsaken Plus v2.06 (Naiko Scripts).
+-- No virtual input, getgc scan, input disconnection, or retry flood.
+local autoBlob={}
+do
+ local controller,originalRegister,originalUnregister,registerHook,unregisterHook
+ local sessions={}
+ local generation=0
+ local installing=false
+ local status="Выключено"
+ local function stop()
+  generation=generation+1
+  table.clear(sessions)
+  if controller then
+   pcall(function()
+    if controller.RegisterProperties==registerHook then controller.RegisterProperties=originalRegister end
+    if controller.UnregisterProperties==unregisterHook then controller.UnregisterProperties=originalUnregister end
+   end)
+  end
+  controller=nil; originalRegister=nil; originalUnregister=nil
+  registerHook=nil; unregisterHook=nil
+ end
+ local function setStatus(t)
+  status=t
+  log("Blob: "..t)
+ end
+ local function build(blobs)
+  local groups={}
+  local total=0
+  for blob,color in pairs(blobs) do
+   if type(blob)~="number" or blob%1~=0 or type(color)~="number" then return nil end
+   groups[color]=groups[color] or {}
+   table.insert(groups[color],blob)
+   total=total+1
+   if total>120 then return nil end
+  end
+  local solution={}
+  for _,group in pairs(groups) do
+   if #group%2~=0 then return nil end
+   table.sort(group)
+   for i=1,#group,2 do
+    solution[#solution+1]={group[i],group[i+1]}
+   end
+  end
+  table.sort(solution,function(a,b) return a[1]<b[1] end)
+  return #solution>0 and solution or nil
+ end
+ local function startSession(c,index,id,properties)
+  if not alive or not cfg.genAutoBlob or controller~=c or type(properties)~="table" or type(properties.Get)~="function" then return end
+  if properties:Get("FixerUserId")~=me.UserId then return end
+  local expected=type(c.GetMinigameIndex)=="function" and c:GetMinigameIndex("ConnectClientMinigame")
+  if type(expected)=="number" and expected~=index then return end
+  local blobs=properties:Get("Blobs")
+  if type(blobs)~="table" then return end
+  local solution=build(blobs)
+  if not solution then setStatus("Не удалось прочитать пары"); return end
+  local key=tostring(index)..":"..tostring(id)
+  if sessions[key] then return end
+  local token={}; sessions[key]=token
+  local epoch=generation
+  local character=me.Character
+  local function valid()
+   return alive and cfg.genAutoBlob and controller==c and generation==epoch and sessions[key]==token and me.Character==character
+  end
+  task.spawn(function()
+   local ok,err=pcall(function()
+    setStatus("Blob: найдено пар "..#solution)
+    local started=os.clock()
+    local function getSession()
+     local module=c:GetMinigame("ConnectClientMinigame")
+     return module and module:FromSessionId(id)
+    end
+    local session,input,board
+    local untilTime=os.clock()+3
+    repeat
+     if not valid() then return end
+     session=getSession()
+     input=session and session.__input
+     board=input and input.Board
+     if board and type(board.Connect)=="function" and not input.Ended then break end
+     task.wait(.05)
+    until os.clock()>=untilTime
+    if not board or type(board.Connect)~="function" or input.Ended then setStatus("Доска недоступна"); return end
+    for i,pair in ipairs(solution) do
+     task.wait(4/#solution)
+     if not valid() then return end
+     local active=getSession()
+     if active~=session or input.Ended then return end
+     if type(board.GetLink)~="function" or not board:GetLink(pair[1]) then
+      board:Connect(pair[1],pair[2])
+     end
+     local renderer=input.Renderer
+     if renderer and type(renderer.Render)=="function" then renderer:Render() end
+     setStatus("Blob: "..i.."/"..#solution)
+    end
+    if not valid() or getSession()~=session or input.Ended then return end
+    if type(board.IsSolved)~="function" or not board:IsSolved() then setStatus("Доска не подтвердила решение"); return end
+    local result=type(board.Export)=="function" and board:Export() or solution
+    if type(result)~="table" then setStatus("Экспорт решения недоступен"); return end
+    if not valid() then return end
+    c:FireServer(index,id,"Submit",result)
+    task.wait(.6)
+    if valid() then setStatus("Решение отправлено; жду закрытия сессии") end
+   end)
+   if not ok and valid() then setStatus("Ошибка: "..tostring(err)) end
+   -- Keep token until the game's unregister to prevent duplicate submissions.
+  end)
+ end
+ function autoBlob.sync()
+  if not alive or not cfg.genAutoBlob then
+   if controller or installing then stop() end
+   status="Выключено"; return
+  end
+  if controller or installing then return end
+  installing=true
+  local epoch=generation
+  status="Подключение к MinigameController…"
+  task.spawn(function()
+   local ok,err=pcall(function()
+    local module=game:GetService("ReplicatedStorage"):FindFirstChild("MinigameController",true)
+    if not module or not module:IsA("ModuleScript") then error("MinigameController не найден") end
+    local c=require(module)
+    if not alive or not cfg.genAutoBlob or generation~=epoch then return end
+    if type(c)~="table" or type(c.RegisterProperties)~="function" or type(c.UnregisterProperties)~="function" or type(c.GetMinigame)~="function" or type(c.FireServer)~="function" then error("Интерфейс контроллера изменился") end
+    local origR,origU=c.RegisterProperties,c.UnregisterProperties
+    local hookR,hookU
+    hookR=function(self,index,id,properties,...)
+     local result=table.pack(origR(self,index,id,properties,...))
+     if self==c then
+      local success,e=pcall(startSession,c,index,id,properties)
+      if not success and alive and cfg.genAutoBlob then setStatus("Сессия: "..tostring(e)) end
+     end
+     return table.unpack(result,1,result.n)
+    end
+    hookU=function(self,index,id,...)
+     local key=tostring(index)..":"..tostring(id)
+     if self==c and sessions[key] then
+      sessions[key]=nil
+      if alive and cfg.genAutoBlob then setStatus("Сессия закрыта; открой следующую") end
+     end
+     return origU(self,index,id,...)
+    end
+    controller=c; originalRegister=origR; originalUnregister=origU
+    registerHook=hookR; unregisterHook=hookU
+    c.RegisterProperties=hookR
+    c.UnregisterProperties=hookU
+    setStatus("Готово — открой Blob")
+   end)
+   installing=false
+   if not ok and alive and cfg.genAutoBlob and generation==epoch then
+    stop()
+    setStatus("Не подключено: "..tostring(err))
+   end
+  end)
+ end
+ function autoBlob.status() return status end
+ function autoBlob.close() stop() end
+end
 local manualCapture=false
 -- Read-only observation of one voluntary touch on the visible Blob puzzle.
 -- No simulated input or changes to the puzzle.
@@ -1040,7 +1200,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.4.2",593,12,70,28,14,C.red,true)
+label(head,"v0.5.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,60),Position=UDim2.new(.5,-140,1,-70),BackgroundColor3=C.bg,BorderSizePixel=0})
 local dockHandle=label(dock,"•••     NOVA QUICK     •••",0,0,280,18,11,C.muted,true)
@@ -1089,6 +1249,7 @@ local defs={
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
  {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"},
  {"Генераторы","Экспериментальное распознавание","Generators","generators"},
+ {"Авто Blob","Новый метод Forsaken Plus; 4 сек.","Generators","genAutoBlob"},
  {"Значки типов","● точки / ≈ линии / ⚙ / ◉","Generators","genIcons"},
  {"Скрывать готовые","Только подтверждённое завершение","Generators","genHideDone"},
  {"Показывать фейковые","Только подтверждённые фейки","Generators","genFake"}
@@ -1112,7 +1273,7 @@ local function refreshQuick()
  for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
 end
 local function change(k)
- cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(updateMarks); save(); refreshQuick(); render()
+ cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); refreshQuick(); render()
 end
 for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
  tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
@@ -1211,6 +1372,10 @@ render=function()
   local pal=btn(scroll,({"Цвет: золото / розовый","Цвет: голубой / оранжевый","Цвет: лайм / фиолетовый"})[cfg.genPalette],0,0,565,36,function()
    cfg.genPalette=cfg.genPalette%3+1; save(); safe(updateMarks); render()
   end); pal.LayoutOrder=100
+  local autoStatus=label(scroll,autoBlob.status(),0,0,565,28,12,C.muted); autoStatus.LayoutOrder=99
+  task.spawn(function()
+   while alive and autoStatus.Parent do autoStatus.Text=autoBlob.status(); task.wait(.25) end
+  end)
   local countGen=0
   for _,n in pairs(itemCache) do if n=="@generator" then countGen=countGen+1 end end
   label(scroll,"Кандидатов в кэше: "..countGen.."  |  ? — тип или статус неизвестен",0,0,565,24,12,C.muted).LayoutOrder=101
@@ -1237,32 +1402,6 @@ render=function()
     task.wait(.5)
    end
   end)
-  local blob=btn(scroll,"Blob: соединить пары v2 (через 5 сек.)",0,0,565,36,function()
-   if blobBusy then status.Text="Тест уже запущен"; return end
-   blobBusy=true
-   status.Text="Открой Blob; не трогай экран во время теста"
-   base.Visible=false
-   task.delay(5,function()
-    if alive and gui.Parent and not base.Visible then
-     local ok,result=pcall(blobAttempt)
-     if ok then publishGenReport(result) else publishGenReport("Blob: "..tostring(result)) end
-     showResult(ok,result)
-    end
-    blobBusy=false
-   end)
-  end); blob.LayoutOrder=106
-  local manual=btn(scroll,"Blob: записать один ручной жест",0,0,565,36,function()
-   if manualCapture then status.Text="Запись уже активна"; return end
-   status.Text="Открой Blob за 5 секунд"
-   base.Visible=false
-   task.delay(5,function()
-    if alive and gui.Parent and not base.Visible then
-     local ok,result=pcall(captureManualBlob)
-     showResult(ok,result)
-     if not ok or not manualCapture then publishGenReport("Blob Manual: "..tostring(result)); showResult(ok,result) end
-    end
-   end)
-  end); manual.LayoutOrder=107
   local autoRead=btn(scroll,"Dot: считать поле и решить (через 5 сек.)",0,0,565,36,function()
    status.Text="Открой поле с точками за 5 секунд"
    base.Visible=false
@@ -1280,7 +1419,7 @@ render=function()
   end); solve.LayoutOrder=112
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(updateMarks); placeDock(); save(); refreshQuick(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); placeDock(); save(); refreshQuick(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=102+i end
@@ -1322,6 +1461,7 @@ cleanup=function()
  alive=false; save()
  graphics.close()
  noli.close()
+ autoBlob.close()
  resetItemCache()
  pcall(function() R:UnbindFromRenderStep(fovBinding) end)
  listLayout:Destroy(); gridLayout:Destroy()
@@ -1339,6 +1479,7 @@ safe(startCameraBinding)
 safe(visual)
 safe(graphics.sync)
 safe(noli.sync)
+safe(autoBlob.sync)
 task.defer(function() if alive and gui.Parent then safe(updateMarks) end end)
 task.spawn(function()
  while alive and gui.Parent do
