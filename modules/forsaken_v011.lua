@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.4.1
+-- NOVA HUB /// FORSAKEN v0.4.2
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -1040,7 +1040,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.4.1",593,12,70,28,14,C.red,true)
+label(head,"v0.4.2",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,60),Position=UDim2.new(.5,-140,1,-70),BackgroundColor3=C.bg,BorderSizePixel=0})
 local dockHandle=label(dock,"•••     NOVA QUICK     •••",0,0,280,18,11,C.muted,true)
@@ -1106,6 +1106,7 @@ local tabs={}
 local tab="Dashboard"
 local render
 local qbuttons={}
+local selectedEspColor="killerColor"
 local activeSlider=nil
 local function refreshQuick()
  for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
@@ -1158,23 +1159,47 @@ render=function()
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then count=count+1; add(d,count) end
  end
  if tab=="ESP" and q=="" then
-  label(scroll,"Цвета подсветки • HEX (6 цифр)",0,0,565,26,13,C.muted,true).LayoutOrder=100
-  for i,item in ipairs({{"Убийцы","killerColor"},{"Выжившие","survivorColor"},{"Аптечки","medkitColor"},{"Шестерёнки","gearColor"},{"Подарки","giftColor"}}) do
+  label(scroll,"Цвета подсветки • выбери категорию",0,0,565,26,13,C.muted,true).LayoutOrder=100
+  local categories={{"Убийцы","killerColor"},{"Выжившие","survivorColor"},{"Аптечки","medkitColor"},{"Шестерёнки","gearColor"},{"Подарки","giftColor"}}
+  for i,item in ipairs(categories) do
    local name,k=item[1],item[2]
    local row=new("Frame",scroll,{Size=UDim2.new(1,0,0,40),LayoutOrder=100+i,BackgroundColor3=C.panel,BorderSizePixel=0}); corner(row)
    label(row,name,10,5,220,30,13,C.white)
-   local preview=new("Frame",row,{Position=UDim2.new(1,-158,0,8),Size=UDim2.fromOffset(24,24),BackgroundColor3=espColor(k),BorderSizePixel=0}); corner(preview)
-   local field=new("TextBox",row,{Position=UDim2.new(1,-125,0,5),Size=UDim2.fromOffset(115,30),BackgroundColor3=C.row,Text="#"..cfg[k],TextColor3=C.white,TextSize=14,Font=Enum.Font.Code,ClearTextOnFocus=false}); corner(field)
-   field.FocusLost:Connect(function()
-    local v=field.Text:gsub("%s",""):gsub("^#",""):upper()
-    if validHex(v) then cfg[k]=v; preview.BackgroundColor3=espColor(k); save(); safe(updateMarks) end
-    field.Text="#"..cfg[k]
+   local select=btn(row,selectedEspColor==k and "Выбран" or "Изменить",0,5,118,30,function()
+    selectedEspColor=k; render()
    end)
+   select.Position=UDim2.new(1,-128,0,5)
+   local preview=new("Frame",row,{Position=UDim2.new(1,-162,0,8),Size=UDim2.fromOffset(24,24),BackgroundColor3=espColor(k),BorderSizePixel=0}); corner(preview)
   end
+  local k=selectedEspColor
+  local chosen="Убийцы"
+  for _,item in ipairs(categories) do if item[2]==k then chosen=item[1] end end
+  local heading=label(scroll,"Палитра: "..chosen,0,0,565,25,13,C.white,true); heading.LayoutOrder=106
+  local colors={"FF334F","FF7043","FFAB40","FFDC44","D4F64D","76EE62","21D99B","22D9DE","36B8FF","557BFF",
+   "A36BFF","D66BFF","FF55B9","FFA4D1","FFB2B2","FFD3A1","FFF5B0","D5FFAD","B5FFE2","B9F5FF",
+   "B6CEFF","D6C0FF","FFFFFF","D3D6DF","9FA5B0","757D8D","4D596B","7C2748","335C40","363B88"}
+  local palette=new("Frame",scroll,{Size=UDim2.new(1,0,0,138),LayoutOrder=107,BackgroundTransparency=1})
+  new("UIGridLayout",palette,{CellSize=UDim2.new(.1,-5,0,42),CellPadding=UDim2.new(0,5,0,5),FillDirectionMaxCells=10,SortOrder=Enum.SortOrder.LayoutOrder})
+  for i,v in ipairs(colors) do
+   local c=Color3.fromRGB(tonumber(v:sub(1,2),16),tonumber(v:sub(3,4),16),tonumber(v:sub(5,6),16))
+   local swatch=btn(palette,cfg[k]==v and "✓" or "",0,0,42,42,function()
+    cfg[k]=v; save(); safe(updateMarks); render()
+   end)
+   swatch.LayoutOrder=i; swatch.BackgroundColor3=c
+   swatch.TextColor3=c.R+c.G+c.B>1.65 and Color3.new(0,0,0) or Color3.new(1,1,1)
+   if cfg[k]==v then border(swatch,swatch.TextColor3) end
+  end
+  local custom=new("Frame",scroll,{Size=UDim2.new(1,0,0,42),LayoutOrder=108,BackgroundColor3=C.panel,BorderSizePixel=0}); corner(custom)
+  label(custom,"Свой цвет (необязательно)",10,5,260,30,13,C.muted)
+  local field=new("TextBox",custom,{Position=UDim2.new(1,-125,0,6),Size=UDim2.fromOffset(115,30),BackgroundColor3=C.row,Text="#"..cfg[k],TextColor3=C.white,TextSize=14,Font=Enum.Font.Code,ClearTextOnFocus=false}); corner(field)
+  field.FocusLost:Connect(function()
+   local v=field.Text:gsub("%s",""):gsub("^#",""):upper()
+   if validHex(v) and cfg[k]~=v then cfg[k]=v; save(); safe(updateMarks); render() else field.Text="#"..cfg[k] end
+  end)
   local reset=btn(scroll,"Вернуть стандартные цвета",0,0,565,32,function()
-   for _,k in ipairs({"killerColor","survivorColor","medkitColor","gearColor","giftColor"}) do cfg[k]=defaults[k] end
+   for _,key in ipairs({"killerColor","survivorColor","medkitColor","gearColor","giftColor"}) do cfg[key]=defaults[key] end
    save(); safe(updateMarks); render()
-  end); reset.LayoutOrder=106
+  end); reset.LayoutOrder=109
  elseif tab=="Killers" and q=="" then
   local status=label(scroll,noli.status(),0,0,565,28,12,C.muted); status.LayoutOrder=100
   task.spawn(function()
