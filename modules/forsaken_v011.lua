@@ -1,8 +1,8 @@
--- NOVA HUB /// FORSAKEN v0.8.0
+-- NOVA HUB /// FORSAKEN v0.8.1
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
--- Client visual build. No server remotes or game-specific combat adapters.
+-- Private-session Guest1337 AutoBlock adapted from Forsaken Plus v2.06 by Naiko Scripts.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
 local W=game:GetService("Workspace")
@@ -40,7 +40,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,hideInjury=false,hideDeath=false,characterObjects=false,autoPickup=false,autoStopSprint=false,menuX=.5,menuY=.5,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,hideInjury=false,hideDeath=false,characterObjects=false,autoPickup=false,autoStopSprint=false,guestBlock=false,menuX=.5,menuY=.5,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -1722,6 +1722,171 @@ do
   end
  end)
 end
+-- Guest1337 block: private-session test adapter.
+-- Based on Forsaken Plus v2.06 by Naiko Scripts (original credits above).
+local guestBlock={}
+do
+ local attack={slash=true,enragedslash=true,stab=true,attack=true,punch=true,swing=true,golemslash=true,chomp=true,slashground=true}
+ local soundIds,animIds={},{}
+ local watched={}
+ local pending={}
+ local epoch=0
+ local lastBlock=0
+ local loaded,loading=false,false
+ local status="Выключено"
+ local function private()
+  return W:GetAttribute("ServerType")=="VIP"
+ end
+ local function button()
+  local ui=pg:FindFirstChild("MainUI")
+  local container=ui and ui:FindFirstChild("AbilityContainer")
+  local b=container and container:FindFirstChild("Block")
+  return b and b:IsA("GuiButton") and b.Visible and b.Active and b or nil
+ end
+ local function current()
+  if not alive or not cfg.guestBlock or not private() then return end
+  local c=me.Character
+  local b=button()
+  if not c or role(c)~="survivor" or not b then return end
+  local q=c:FindFirstChild("QueryHitbox")
+  local h=c:FindFirstChildOfClass("Humanoid")
+  if q and q:IsA("BasePart") and h and h.Health>0 then return c,b,q end
+ end
+ local function id(v)
+  return type(v)=="string" and v:match("%d+") or nil
+ end
+ local function index(dest,values)
+  if type(values)~="table" then return end
+  for k,v in pairs(values) do
+   local key=type(k)=="string" and norm(k) or ""
+   if type(v)=="table" then
+    for sub,val in pairs(v) do
+     local subKey=type(sub)=="string" and norm(sub) or key
+     local n=id(val)
+     if n and (attack[subKey] or attack[key]) then dest[n]=attack[subKey] and subKey or key end
+    end
+   else
+    local n=id(v)
+    if n and attack[key] then dest[n]=key end
+   end
+  end
+ end
+ local function loadIds()
+  if loaded or loading then return end
+  loading=true; status="Чтение атак"
+  task.spawn(function()
+   local assets=game:GetService("ReplicatedStorage"):FindFirstChild("Assets")
+   local killers=assets and assets:FindFirstChild("Killers")
+   local skins=assets and assets:FindFirstChild("Skins")
+   local count=0
+   local function scan(root)
+    if not root then return end
+    for _,m in ipairs(root:GetDescendants()) do
+     if not alive then return end
+     if m:IsA("ModuleScript") and m.Name=="Config" and not m.Parent:IsA("Model") then
+      local ok,data=pcall(require,m)
+      if ok and type(data)=="table" then index(soundIds,data.Sounds); index(animIds,data.Animations) end
+      count=count+1
+      if count%4==0 then task.wait() end
+     end
+    end
+   end
+   scan(killers); scan(skins)
+   loaded=true; loading=false
+   if next(soundIds)==nil and next(animIds)==nil then status="Таблицы атак недоступны" else status="Атаки загружены" end
+  end)
+ end
+ local function activate(b)
+  if type(firesignal)=="function" then
+   local ok=pcall(function()
+    firesignal(b.MouseButton1Down)
+    firesignal(b.MouseButton1Click)
+   end)
+   return ok
+  end
+  -- No direct network fallback: use normal UI input only.
+  return false
+ end
+ local function check(k,kind)
+  local c,b,q=current()
+  if not c or pending[k] or role(k)~="killer" or os.clock()-lastBlock<.65 then return end
+  local hit=k:FindFirstChild("QueryHitbox")
+  if not hit or not hit:IsA("BasePart") or (hit.Position-q.Position).Magnitude>23 then return end
+  local token={}; pending[k]=token
+  local runEpoch=epoch
+  task.spawn(function()
+   local ok,err=pcall(function()
+    local params=OverlapParams.new()
+    params.FilterType=Enum.RaycastFilterType.Include
+    params.FilterDescendantsInstances={q}
+    params.MaxParts=1
+    local size=kind=="golemslash" and Vector3.new(6,2,7) or Vector3.new(5.2,6,5.65)
+    local offset=kind=="golemslash" and -5.5 or -3.5
+    for i=1,12 do
+     local character,btnNow,query=current()
+     if runEpoch~=epoch or character~=c or query~=q or not hit.Parent or role(k)~="killer" or os.clock()-lastBlock<.65 then return end
+     if #W:GetPartBoundsInBox(hit.CFrame*CFrame.new(0,0,offset),size*2.2,params)>0 then
+      lastBlock=os.clock()
+      status=activate(btnNow) and "Блок: "..kind or "UI-ввод недоступен"
+      return
+     end
+     task.wait(.02)
+    end
+   end)
+   if pending[k]==token then pending[k]=nil end
+   if not ok and alive then status="Ошибка блока"; log("Guest1337: "..tostring(err)) end
+  end)
+ end
+ local function disconnect(k)
+  local entry=watched[k]
+  if not entry then return end
+  for _,c in ipairs(entry.links) do c:Disconnect() end
+  watched[k]=nil; pending[k]=nil
+ end
+ local function watch(k)
+  if not k:IsA("Model") or role(k)~="killer" then return end
+  local h=k:FindFirstChildOfClass("Humanoid")
+  local animator=h and h:FindFirstChildOfClass("Animator")
+  local root=k:FindFirstChild("HumanoidRootPart")
+  local entry=watched[k]
+  if entry and entry.root==root and entry.animator==animator then return end
+  disconnect(k)
+  entry={links={},root=root,animator=animator}; watched[k]=entry
+  if animator then
+   table.insert(entry.links,animator.AnimationPlayed:Connect(function(track)
+    local animation=track.Animation
+    local kind=animation and animIds[id(animation.AnimationId)]
+    if kind then check(k,kind) end
+   end))
+  end
+  if root then
+   table.insert(entry.links,root.ChildAdded:Connect(function(child)
+    if not child:IsA("Sound") then return end
+    local kind=soundIds[id(child.SoundId)]
+    if kind then check(k,kind) end
+   end))
+  end
+ end
+ function guestBlock.sync()
+  if not alive or not cfg.guestBlock or not private() then
+   if next(watched) then epoch=epoch+1; for k in pairs(watched) do disconnect(k) end end
+   status=cfg.guestBlock and "Только VIP-сервер" or "Выключено"
+   return
+  end
+  if type(firesignal)~="function" then status="UI-ввод недоступен"; return end
+  loadIds()
+  local folder=W:FindFirstChild("Players")
+  folder=folder and folder:FindFirstChild("Killers")
+  if not folder then return end
+  for k in pairs(watched) do if k.Parent~=folder then disconnect(k) end end
+  for _,k in ipairs(folder:GetChildren()) do watch(k) end
+ end
+ function guestBlock.status() return status end
+ function guestBlock.close()
+  epoch=epoch+1
+  for k in pairs(watched) do disconnect(k) end
+ end
+end
 local function safe(fn) local ok,e=pcall(fn); if not ok then log(tostring(e)); warn("[NOVA] "..tostring(e)) end end
 local function startCameraBinding()
  R:UnbindFromRenderStep(fovBinding)
@@ -1760,7 +1925,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.8.0",593,12,70,28,14,C.red,true)
+label(head,"v0.8.1",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
@@ -1779,6 +1944,7 @@ local defs={
  {"Цветовой фильтр","Приглушённые цвета","Visuals","filter","saturation",0,70},
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
+ {"Guest 1337: автоблок","Только VIP; звук и анимация атаки","Survivors","guestBlock"},
  {"Ноли: поворот Void Rush","Эксперимент; только распознанный Ноли","Killers","noliTurn","noliStrength",100,200},
  {"Размытие и слепота","Включая BlindnessBlur","Visuals","blur"},
  {"Скрыть эффекты ранения","Красная вспышка и обесцвечивание","Visuals","hideInjury"},
@@ -1817,9 +1983,9 @@ local showColors=false
 local showDiagnostics=false
 local activeSlider=nil
 local function change(k)
- cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(util.sync); safe(updateMarks); save(); render()
+ cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(util.sync); safe(guestBlock.sync); safe(updateMarks); save(); render()
 end
-for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Utility","Settings"}) do
+for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
  tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; scroll.CanvasPosition=Vector2.zero; render() end)
 end
 local function add(d,index)
@@ -1864,7 +2030,7 @@ render=function()
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (d[3]==tab)) then count=count+1; add(d,count) end
  end
  if tab=="Dashboard" and q=="" then
-  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Автогенераторы и подсветка"},{"Killers","Индивидуальные модули"},{"Utility","Подбор, спринт и информация раунда"},{"Settings","Сохранения и служебные инструменты"}}
+  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Автогенераторы и подсветка"},{"Killers","Индивидуальные модули"},{"Survivors","Guest 1337 и другие выжившие"},{"Utility","Подбор, спринт и информация раунда"},{"Settings","Сохранения и служебные инструменты"}}
   for i,item in ipairs(sections) do
    local name,desc=item[1],item[2]
    local panel=btn(scroll,names[name],0,0,270,78,function()
@@ -1928,6 +2094,9 @@ render=function()
    save(); safe(updateMarks); render()
   end); reset.LayoutOrder=109
   end
+ elseif tab=="Survivors" and q=="" then
+  local info=label(scroll,"",0,0,565,28,12,C.muted); info.LayoutOrder=100
+  task.spawn(function() while alive and info.Parent do info.Text="Автоблок: "..guestBlock.status(); task.wait(.5) end end)
  elseif tab=="Utility" and q=="" then
   local info=label(scroll,"",0,0,565,28,13,C.white,true); info.LayoutOrder=100
   local p=label(scroll,"",0,0,565,28,12,C.muted); p.LayoutOrder=101
@@ -1958,7 +2127,7 @@ render=function()
   end)
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(util.sync); safe(updateMarks); fit(); save(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(util.sync); safe(guestBlock.sync); safe(updateMarks); fit(); save(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   local expand=btn(scroll,showDiagnostics and "Диагностика разработчика  −" or "Диагностика разработчика  +",0,0,565,36,function()
@@ -2044,6 +2213,7 @@ cleanup=function()
  alive=false; save()
  graphics.close()
  util.close()
+ guestBlock.close()
  noli.close()
  autoBlob.close()
  resetItemCache()
@@ -2065,6 +2235,7 @@ safe(graphics.sync)
 safe(noli.sync)
 safe(autoBlob.sync)
 safe(util.sync)
+safe(guestBlock.sync)
 task.defer(function() if alive and gui.Parent then safe(updateMarks) end end)
 task.spawn(function()
  while alive and gui.Parent do
@@ -2073,6 +2244,7 @@ task.spawn(function()
   safe(updateMarks)
   if cfg.blur or cfg.postfx or cfg.lowTextures or cfg.hideRagdolls or cfg.hideInjury or cfg.hideDeath then safe(graphics.sync) end
   safe(noli.sync)
+  safe(guestBlock.sync)
   safe(function() who.Text=util.identity().."  |  "..util.timer() end)
  end
 end)
