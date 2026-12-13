@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.6.1
+-- NOVA HUB /// FORSAKEN v0.6.2
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -878,8 +878,8 @@ do
  end
  local function otherSession(c,index,id,properties,name)
   local key=tostring(index)..":"..tostring(id)
-  if sessions[key] then return end
-  local token={}; sessions[key]=token
+  if sessions[key] and sessions[key].properties==properties then return end
+  local token={properties=properties}; sessions[key]=token
   local epoch=generation; local character=me.Character
   local function valid()
    return alive and cfg.genAutoBlob and controller==c and generation==epoch and sessions[key]==token and me.Character==character
@@ -918,8 +918,26 @@ do
       task.wait(.05)
      until os.clock()>readyUntil
      if not board or input.Ended or board.Size~=size or type(pairsList)~="table" or #pairsList==0 or type(board.Paths)~="table" then setStatus("Dot: доска не готова"); return end
-     local paths=flowPaths(size,pairsList,active)
+     local paths=flowPaths(size,pairsList,function() return valid() and getSession()~=nil end)
      if not paths or not active() then if valid() then setStatus("Dot: решение не найдено; можно вручную") end; return end
+     -- Validate every path before changing the board.
+     local occupied={}
+     for i,p in ipairs(pairsList) do
+      local route=paths[i]
+      if type(route)~="table" or #route<2 or route[1]~=p[1] or route[#route]~=p[2] then setStatus("Dot: неверные концы пути"); return end
+      local previous
+      for _,cell in ipairs(route) do
+       if type(cell)~="number" or cell%1~=0 or cell<1 or cell>size*size or occupied[cell] then setStatus("Dot: пересечение путей"); return end
+       if previous then
+        local d=math.abs(math.floor((cell-1)/size)-math.floor((previous-1)/size))+math.abs((cell-1)%size-(previous-1)%size)
+        if d~=1 then setStatus("Dot: разрыв пути"); return end
+       end
+       occupied[cell]=true; previous=cell
+      end
+     end
+     -- Clear old partial paths before rendering the newly validated solution.
+     for i=1,#paths do board.Paths[i]={} end
+     if type(board.__rebuild)=="function" then board:__rebuild() end
      local cells=0; for _,p in ipairs(paths) do cells=cells+#p end
      local delay=4/math.max(cells,1)
      for i,path in ipairs(paths) do
@@ -936,9 +954,15 @@ do
      end
      task.wait(.2)
      if not active() then return end
-     if type(board.IsSolved)~="function" or not board:IsSolved() or type(board.Export)~="function" then setStatus("Dot: доска не подтвердила решение"); return end
-     local result=board:Export()
-     if type(result)=="table" and active() then c:FireServer(index,id,"Submit",result); setStatus("Dot: решение отправлено") end
+     local latest=getSession()
+     local latestInput=latest and latest.__input
+     local latestBoard=latestInput and latestInput.Board
+     if latest~=session or not latestInput or latestInput.Ended then return end
+     local result
+     if latestBoard and type(latestBoard.IsSolved)=="function" and latestBoard:IsSolved() and type(latestBoard.Export)=="function" then result=latestBoard:Export() end
+     -- Forsaken Plus also accepts the calculated paths when the visual board has no export.
+     result=type(result)=="table" and result or paths
+     if active() then c:FireServer(index,id,"Submit",result); setStatus("Dot: решение отправлено") end
     elseif name=="LockClientMinigame" then
      setStatus("Замок: ожидание сектора")
      local config=properties:Get("Config")
@@ -951,29 +975,38 @@ do
      local callbacks=input and input.Callbacks
      local onPress=callbacks and callbacks.OnPress
      if type(onPress)~="function" then setStatus("Замок: обработчик нажатия недоступен"); return end
-     local endTime=os.clock()+60; local last
-     while active() and os.clock()<endTime do
+     local endTime=os.clock()+90
+     local attempts=0; local maxAttempts=math.max(config.Hits*8,16)
+     local pressedTarget,pressedCount
+     while active() and os.clock()<endTime and attempts<maxAttempts do
       local state=properties:Get("State")
       if type(state)=="table" and type(state.Presses)=="number" then
        board:Apply(state)
        if board:IsBroken() then return end
-       if state.Presses~=last and board:IsOnTarget(board:AngleAt(W:GetServerTimeNow())) then
-        last=state.Presses
+       local target=state.Target
+       local onTarget=board:IsOnTarget(board:AngleAt(W:GetServerTimeNow()))
+       if not onTarget then
+        pressedTarget=nil; pressedCount=nil
+       elseif pressedTarget~=target or pressedCount~=state.Presses then
+        pressedTarget=target; pressedCount=state.Presses
+        attempts=attempts+1
         onPress()
-        setStatus("Замок: нажатие "..tostring(last+1).."/"..config.Hits)
+        setStatus("Замок: нажатие "..tostring(pressedCount+1).."/"..config.Hits)
+        local before=pressedCount
         local waitUntil=os.clock()+1.5
         repeat
          task.wait()
          if not active() then return end
          local latest=properties:Get("State")
-         if type(latest)=="table" and latest.Presses~=last then break end
+         if type(latest)=="table" and latest.Presses~=before then break end
         until os.clock()>waitUntil
-        local latest=properties:Get("State")
-        if type(latest)~="table" or latest.Presses==last then setStatus("Замок: нет подтверждения; продолжи вручную"); return end
+        -- A missed press does not end the entire session.
+        -- Retry only when the sector leaves and re-enters the target.
        end
       end
       R.Heartbeat:Wait()
      end
+     if active() then setStatus("Замок: достигнут лимит ожидания; продолжи вручную") end
     elseif name=="GearClientMinigame" then
      setStatus("Шестерёнки: проверка инвентаря")
      local m=game:GetService("ReplicatedStorage"):FindFirstChild("GearsClientHandler",true)
@@ -1011,12 +1044,17 @@ do
  end
  local function startSession(c,index,id,properties)
   if not alive or not cfg.genAutoBlob or controller~=c or type(properties)~="table" or type(properties.Get)~="function" then return end
-  if properties:Get("FixerUserId")~=me.UserId then return end
+  local fixer=properties:Get("FixerUserId")
+  if fixer~=me.UserId then return end
   if type(c.GetMinigameIndex)=="function" then
    for _,name in ipairs({"FlowClientMinigame","LockClientMinigame","GearClientMinigame"}) do
     if c:GetMinigameIndex(name)==index then otherSession(c,index,id,properties,name); return end
    end
   end
+  local pairsData=properties:Get("Pairs")
+  local configData=properties:Get("Config")
+  if type(configData)=="table" and type(configData.Seed)=="number" then otherSession(c,index,id,properties,"LockClientMinigame"); return end
+  if type(pairsData)=="table" and #pairsData>0 then otherSession(c,index,id,properties,"FlowClientMinigame"); return end
   local expected=type(c.GetMinigameIndex)=="function" and c:GetMinigameIndex("ConnectClientMinigame")
   if type(expected)=="number" and expected~=index then return end
   local blobs=properties:Get("Blobs")
@@ -1096,8 +1134,30 @@ do
     hookR=function(self,index,id,properties,...)
      local result=table.pack(origR(self,index,id,properties,...))
      if self==c then
-      local success,e=pcall(startSession,c,index,id,properties)
-      if not success and alive and cfg.genAutoBlob then setStatus("Сессия: "..tostring(e)) end
+      local epoch=generation
+      task.spawn(function()
+       local ok,e=pcall(function()
+        if type(properties)~="table" or type(properties.Get)~="function" then return end
+        local untilTime=os.clock()+3
+        repeat
+         if not alive or not cfg.genAutoBlob or generation~=epoch or controller~=c then return end
+         local fixer=properties:Get("FixerUserId")
+         if fixer==me.UserId then
+          local recognized=false
+          if type(c.GetMinigameIndex)=="function" then
+           for _,name in ipairs({"FlowClientMinigame","ConnectClientMinigame","LockClientMinigame","GearClientMinigame"}) do
+            if c:GetMinigameIndex(name)==index then recognized=true; break end
+           end
+          end
+          if recognized or type(properties:Get("Blobs"))=="table" or type(properties:Get("Pairs"))=="table" or type(properties:Get("Config"))=="table" then
+           startSession(c,index,id,properties); return
+          end
+         elseif fixer~=nil and fixer~=0 then return end
+         task.wait(.05)
+        until os.clock()>untilTime
+       end)
+       if not ok and alive and cfg.genAutoBlob then setStatus("Сессия: "..tostring(e)) end
+      end)
      end
      return table.unpack(result,1,result.n)
     end
@@ -1479,7 +1539,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.6.1",593,12,70,28,14,C.red,true)
+label(head,"v0.6.2",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
