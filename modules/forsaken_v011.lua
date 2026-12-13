@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.2.5
+-- NOVA HUB /// FORSAKEN v0.3.0
 -- Client visual build. No server remotes or game-specific combat adapters.
 local P=game:GetService("Players")
 local L=game:GetService("Lighting")
@@ -37,7 +37,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -86,6 +86,144 @@ local function visual()
  fx.Enabled=cfg.light or cfg.filter
  fx.Brightness=cfg.light and cfg.brightness/200 or 0
  fx.Saturation=cfg.filter and -cfg.saturation/100 or 0
+end
+-- Visual/performance settings are client-only, reversible and opt-in.
+local graphics={}
+do
+ local jobs={}
+ local function drop(g,o)
+  local b=own[g]
+  local props=b and b[o]
+  if props then
+   for k,v in pairs(props) do pcall(function() o[k]=v end) end
+   b[o]=nil
+  end
+ end
+ local function disconnect(job)
+  job.epoch=job.epoch+1
+  for _,c in ipairs(job.links) do c:Disconnect() end
+  table.clear(job.links)
+  job.root=nil
+  restore(job.key)
+ end
+ local function active(job,epoch)
+  return alive and gui.Parent and job.epoch==epoch and job.root~=nil
+ end
+ local function track(job,root)
+  if job.root==root then return end
+  disconnect(job)
+  if not root then return end
+  job.root=root
+  local epoch=job.epoch
+  own[job.key]=setmetatable({},{__mode="k"})
+  local pending={}
+  local cursor=1
+  local worker=false
+  local function enqueue(o)
+   if not active(job,epoch) then return end
+   pending[#pending+1]=o
+   if worker then return end
+   worker=true
+   task.defer(function()
+    while active(job,epoch) and cursor<=#pending do
+     local start=os.clock()
+     local count=0
+     repeat
+      local item=pending[cursor]; cursor=cursor+1
+      if item and (item==root or item:IsDescendantOf(root)) then
+       local ok,e=pcall(job.apply,item,job.key)
+       if not ok and not job.warned then job.warned=true; log(job.key..": "..tostring(e)) end
+       for _,child in ipairs(item:GetChildren()) do pending[#pending+1]=child end
+      end
+      count=count+1
+     until cursor>#pending or count>=64 or os.clock()-start>=.002
+     if cursor<=#pending then R.Heartbeat:Wait() end
+    end
+    table.clear(pending)
+    cursor=1
+    worker=false
+   end)
+  end
+  job.links[1]=root.DescendantAdded:Connect(enqueue)
+  job.links[2]=root.DescendantRemoving:Connect(function(o) drop(job.key,o) end)
+  enqueue(root)
+ end
+ jobs.textures={key="lowTextures",epoch=0,links={},apply=function(o,g)
+  -- Keep decals, meshes, generator indicators and player textures intact.
+  if o:IsA("Texture") then
+   local n=string.lower(o.Name)
+   if not n:find("progress",1,true) and not n:find("indicator",1,true) then
+    set(g,o,"Transparency",1)
+   end
+  end
+ end}
+ jobs.ragdolls={key="hideRagdolls",epoch=0,links={},apply=function(o,g)
+  -- Only known corpse containers. Never destroy models or change collision.
+  if not o:IsA("BasePart") then return end
+  local a=o
+  while a and a~=W do
+   if a:IsA("Model") and P:GetPlayerFromCharacter(a) then return end
+   a=a.Parent
+  end
+  set(g,o,"LocalTransparencyModifier",1)
+ end}
+ local function corpseFolder()
+  for _,name in ipairs({"Ragdolls","Corpses","DeadBodies"}) do
+   local f=W:FindFirstChild(name)
+   if f and f:IsA("Folder") then return f end
+  end
+  local map=W:FindFirstChild("Map") or W:FindFirstChild("GameMap")
+  if map then
+   for _,name in ipairs({"Ragdolls","Corpses","DeadBodies"}) do
+    local f=map:FindFirstChild(name)
+    if f and f:IsA("Folder") then return f end
+   end
+  end
+  return nil
+ end
+ local function applyEffect(o)
+  if o==fx then return end
+  if cfg.blur and o:IsA("BlurEffect") then
+   set("blur",o,"Enabled",false)
+  elseif cfg.postfx and (o:IsA("BloomEffect") or o:IsA("DepthOfFieldEffect") or o:IsA("SunRaysEffect")) then
+   set("postfx",o,"Enabled",false)
+  end
+ end
+ local cameraLink
+ local currentCamera
+ function graphics.sync()
+  if not alive then return end
+  if not cfg.blur then restore("blur") end
+  if not cfg.postfx then restore("postfx") end
+  if cfg.blur or cfg.postfx then
+   for _,o in ipairs(L:GetChildren()) do applyEffect(o) end
+   if W.CurrentCamera then
+    for _,o in ipairs(W.CurrentCamera:GetChildren()) do applyEffect(o) end
+   end
+  end
+  if currentCamera~=W.CurrentCamera then
+   if cameraLink then cameraLink:Disconnect(); cameraLink=nil end
+   currentCamera=W.CurrentCamera
+   if currentCamera then cameraLink=currentCamera.ChildAdded:Connect(function(o)
+    if alive and gui.Parent then pcall(applyEffect,o) end
+   end) end
+  end
+  local map=cfg.lowTextures and (W:FindFirstChild("Map") or W:FindFirstChild("GameMap")) or nil
+  track(jobs.textures,map)
+  track(jobs.ragdolls,cfg.hideRagdolls and corpseFolder() or nil)
+ end
+ function graphics.status()
+  local t=jobs.textures.root and "карта найдена" or "карта не найдена / выключено"
+  local r=jobs.ragdolls.root and "папка найдена" or "папка не найдена / выключено"
+  return "Текстуры: "..t.." | Трупы: "..r
+ end
+ function graphics.close()
+  if cameraLink then cameraLink:Disconnect(); cameraLink=nil end
+  for _,job in pairs(jobs) do disconnect(job) end
+  restore("blur"); restore("postfx")
+ end
+ on(L.ChildAdded,function(o) if alive and gui.Parent then pcall(applyEffect,o) end end)
+ on(L.ChildRemoved,function(o) drop("blur",o); drop("postfx",o) end)
 end
 local marks={}
 local markFolder=new("Folder",gui,{Name="NOVA_Marks"})
@@ -780,7 +918,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.2.5",593,12,70,28,14,C.red,true)
+label(head,"v0.3.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,42),Position=UDim2.new(.5,-140,1,-52),BackgroundColor3=C.bg,BorderSizePixel=0})
 corner(dock,10); border(dock,C.red)
@@ -801,6 +939,10 @@ local defs={
  {"Цветовой фильтр","Приглушённые цвета","Visuals","filter","saturation",0,70},
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
+ {"Отключить размытие","Только эффекты BlurEffect","Visuals","blur"},
+ {"Упростить постобработку","Свечение, глубина резкости, лучи","Visuals","postfx"},
+ {"Упростить текстуры карты","Скрыть повторяющиеся Texture","Visuals","lowTextures"},
+ {"Скрыть трупы","Экспериментально; только модели трупов","Visuals","hideRagdolls"},
  {"Подсветка игроков","Только убийцы и выжившие","ESP","players"},
  {"Цифры здоровья","Только выжившие издалека","ESP","hp"},
  {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
@@ -829,7 +971,7 @@ local function refreshQuick()
  for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
 end
 local function change(k)
- cfg[k]=not cfg[k]; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
+ cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(updateMarks); save(); refreshQuick(); render()
 end
 for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
  tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
@@ -875,7 +1017,9 @@ render=function()
  for _,d in ipairs(defs) do
   if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then count=count+1; add(d,count) end
  end
- if tab=="Generators" and q=="" then
+ if tab=="Visuals" and q=="" then
+  local status=label(scroll,graphics.status(),0,0,565,26,12,C.muted); status.LayoutOrder=100
+ elseif tab=="Generators" and q=="" then
   local pal=btn(scroll,({"Цвет: золото / розовый","Цвет: голубой / оранжевый","Цвет: лайм / фиолетовый"})[cfg.genPalette],0,0,565,36,function()
    cfg.genPalette=cfg.genPalette%3+1; save(); safe(updateMarks); render()
   end); pal.LayoutOrder=100
@@ -948,7 +1092,7 @@ render=function()
   end); solve.LayoutOrder=112
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(updateMarks); save(); refreshQuick(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(updateMarks); save(); refreshQuick(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=102+i end
@@ -984,6 +1128,7 @@ drag(base,head); drag(dock,dock)
 cleanup=function()
  if not alive then return end
  alive=false; save()
+ graphics.close()
  resetItemCache()
  pcall(function() R:UnbindFromRenderStep(fovBinding) end)
  listLayout:Destroy(); gridLayout:Destroy()
@@ -999,12 +1144,14 @@ on(L.ChildAdded,function(o) if o:IsA("Atmosphere") and cfg.fog then task.defer(f
 render(); refreshQuick()
 safe(startCameraBinding)
 safe(visual)
+safe(graphics.sync)
 task.defer(function() if alive and gui.Parent then safe(updateMarks) end end)
 task.spawn(function()
  while alive and gui.Parent do
   task.wait(1)
   if not alive or not gui.Parent then break end
   safe(updateMarks)
+  if cfg.blur or cfg.postfx or cfg.lowTextures or cfg.hideRagdolls then safe(graphics.sync) end
   safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
  end
 end)
