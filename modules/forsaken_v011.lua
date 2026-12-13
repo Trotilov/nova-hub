@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.6.2
+-- NOVA HUB /// FORSAKEN v0.7.0
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -40,7 +40,7 @@ local alive=true
 local con={}
 local function on(s,f) local c=s:Connect(f); con[#con+1]=c; return c end
 local configPath="NOVA_forsaken_v011.json"
-local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
+local cfg={light=false,fog=false,filter=false,fov=false,shadows=false,postfx=false,blur=false,lowTextures=false,hideRagdolls=false,hideInjury=false,hideDeath=false,characterObjects=false,menuX=.5,menuY=.5,players=false,hp=false,medkits=false,gears=false,gifts=false,generators=false,genIcons=true,genHideDone=true,genFake=true,genPalette=1,genAutoBlob=false,killerColor="FF4150",survivorColor="50E687",medkitColor="F5F5F5",gearColor="FFBE3C",giftColor="C064FF",noliTurn=false,noliStrength=140,brightness=25,saturation=25,angle=90}
 local defaults=table.clone(cfg)
 if type(readfile)=="function" then
  pcall(function()
@@ -131,11 +131,13 @@ do
   local epoch=job.epoch
   own[job.key]=setmetatable({},{__mode="k"})
   local pending={}
+  local seen=setmetatable({},{__mode="k"})
   local cursor=1
   local worker=false
   local function enqueue(o)
    if not active(job,epoch) then return end
-   pending[#pending+1]=o
+   if seen[o] then return end
+   seen[o]=true; pending[#pending+1]=o
    if worker then return end
    worker=true
    task.defer(function()
@@ -147,7 +149,7 @@ do
       if item and (item==root or item:IsDescendantOf(root)) then
        local ok,e=pcall(job.apply,item,job.key)
        if not ok and not job.warned then job.warned=true; log(job.key..": "..tostring(e)) end
-       for _,child in ipairs(item:GetChildren()) do pending[#pending+1]=child end
+       for _,child in ipairs(item:GetChildren()) do if not seen[child] then seen[child]=true; pending[#pending+1]=child end end
       end
       count=count+1
      until cursor>#pending or count>=64 or os.clock()-start>=.002
@@ -159,7 +161,7 @@ do
    end)
   end
   job.links[1]=root.DescendantAdded:Connect(enqueue)
-  job.links[2]=root.DescendantRemoving:Connect(function(o) drop(job.key,o) end)
+  job.links[2]=root.DescendantRemoving:Connect(function(o) seen[o]=nil; drop(job.key,o) end)
   enqueue(root)
  end
  jobs.textures={key="lowTextures",epoch=0,links={},apply=function(o,g)
@@ -197,19 +199,63 @@ do
  end
  local function applyEffect(o)
   if o==fx then return end
+  if cfg.hideInjury and o.Name=="HealthDesaturation" and o:IsA("PostEffect") then set("hideInjury",o,"Enabled",false); return end
   if cfg.blur and o:IsA("BlurEffect") then
    set("blur",o,"Enabled",false)
   elseif cfg.postfx and (o:IsA("BloomEffect") or o:IsA("DepthOfFieldEffect") or o:IsA("SunRaysEffect")) then
    set("postfx",o,"Enabled",false)
   end
  end
+ -- Exact effect names from Forsaken Plus v2.06 (Naiko Scripts).
+ -- Only hide visual layers; never destroy game UI or change health.
+ local uiWatches={}
+ local function watchUI(o,group,prop)
+  if uiWatches[o] then return end
+  local function apply()
+   if alive and cfg[group] and o:IsDescendantOf(pg) and o[prop]~=false then
+    set(group,o,prop,false)
+   end
+  end
+  set(group,o,prop,false)
+  uiWatches[o]={group=group,connection=o:GetPropertyChangedSignal(prop):Connect(apply)}
+ end
+ local function unwatchUI(o)
+  local entry=uiWatches[o]
+  if not entry then return end
+  entry.connection:Disconnect(); uiWatches[o]=nil; drop(entry.group,o)
+ end
+ local function examineUI(o)
+  if cfg.hideDeath and o.Parent==pg and o.Name=="DeathUI" and o:IsA("ScreenGui") then
+   watchUI(o,"hideDeath","Enabled")
+  elseif cfg.hideInjury and (o.Name=="redFlash" or o.Name=="injuredVignette") and o:IsA("GuiObject") then
+   local temp=pg:FindFirstChild("TemporaryUI")
+   if temp and o:IsDescendantOf(temp) then watchUI(o,"hideInjury","Visible") end
+  end
+ end
+ local function syncUI()
+  for o,entry in pairs(uiWatches) do
+   if not cfg[entry.group] or not o:IsDescendantOf(pg) then unwatchUI(o) end
+  end
+  if not cfg.hideInjury then restore("hideInjury") end
+  if not cfg.hideDeath then restore("hideDeath") end
+  if cfg.hideDeath then local d=pg:FindFirstChild("DeathUI"); if d then examineUI(d) end end
+  if cfg.hideInjury then
+   local temp=pg:FindFirstChild("TemporaryUI")
+   if temp then
+    for _,name in ipairs({"redFlash","injuredVignette"}) do local o=temp:FindFirstChild(name,true); if o then examineUI(o) end end
+   end
+  end
+ end
+ on(pg.DescendantAdded,function(o) if alive then pcall(examineUI,o) end end)
+ on(pg.DescendantRemoving,function(o) if uiWatches[o] then unwatchUI(o) end end)
  local cameraLink
  local currentCamera
  function graphics.sync()
   if not alive then return end
   if not cfg.blur then restore("blur") end
   if not cfg.postfx then restore("postfx") end
-  if cfg.blur or cfg.postfx then
+  syncUI()
+  if cfg.blur or cfg.postfx or cfg.hideInjury then
    for _,o in ipairs(L:GetChildren()) do applyEffect(o) end
    if W.CurrentCamera then
     for _,o in ipairs(W.CurrentCamera:GetChildren()) do applyEffect(o) end
@@ -234,10 +280,12 @@ do
  function graphics.close()
   if cameraLink then cameraLink:Disconnect(); cameraLink=nil end
   for _,job in pairs(jobs) do disconnect(job) end
+  for o in pairs(uiWatches) do unwatchUI(o) end
+  restore("hideInjury"); restore("hideDeath")
   restore("blur"); restore("postfx")
  end
  on(L.ChildAdded,function(o) if alive and gui.Parent then pcall(applyEffect,o) end end)
- on(L.ChildRemoved,function(o) drop("blur",o); drop("postfx",o) end)
+ on(L.ChildRemoved,function(o) drop("blur",o); drop("postfx",o); drop("hideInjury",o) end)
 end
 local marks={}
 local markFolder=new("Folder",gui,{Name="NOVA_Marks"})
@@ -283,6 +331,7 @@ local itemNames={
  gift="gifts",present="gifts",eventgift="gifts",
  giftpickup="gifts",presentpickup="gifts",eventgiftpickup="gifts"
 }
+local objectColors={vinemodel=Color3.fromRGB(176,110,255),groundbulbmodel=Color3.fromRGB(176,110,255),subspacetripmine=Color3.fromRGB(255,135,65),pizzadeliveryrig=Color3.fromRGB(255,160,80),taphtripwire=Color3.fromRGB(125,230,150),buildermandispenser=Color3.fromRGB(125,230,150),buildermansentry=Color3.fromRGB(255,75,95)}
 local function norm(v)
  return string.lower(tostring(v)):gsub("[^%w]","")
 end
@@ -470,11 +519,11 @@ end
 local function cacheItem(o)
  if not (o:IsA("Model") or o:IsA("BasePart")) then return end
  local n=string.lower(o.Name):gsub("[%s_%-]","")
- if itemNames[n] then itemCache[o]=n
+ if itemNames[n] or objectColors[n] then itemCache[o]=n
  elseif generatorModel(o,cachedMap) then itemCache[o]="@generator" end
 end
 local function syncItemCache()
- local map=(cfg.medkits or cfg.gears or cfg.gifts or cfg.generators) and (W:FindFirstChild("Map") or W:FindFirstChild("GameMap")) or nil
+ local map=(cfg.medkits or cfg.gears or cfg.gifts or cfg.generators or cfg.characterObjects) and (W:FindFirstChild("Map") or W:FindFirstChild("GameMap")) or nil
  if map==cachedMap then return end
  resetItemCache()
  if not map then return end
@@ -1496,6 +1545,7 @@ local function updateMarks()
     if n=="@generator" and cfg.generators and inRound then
      local fake,done,icon=genInfo(o)
      if (not cfg.genHideDone or done~=true) and (cfg.genFake or fake~=true) then genMark(o,fake,done,icon); keep[o]=true end
+    elseif cfg.characterObjects and inRound and objectColors[n] then col=objectColors[n]
     elseif cfg.medkits and itemNames[n]=="medkits" then col=espColor("medkitColor")
     elseif cfg.gears and itemNames[n]=="gears" then col=espColor("gearColor")
     elseif cfg.gifts and itemNames[n]=="gifts" and collectibleGift(o,n) then col=espColor("giftColor") end
@@ -1518,6 +1568,10 @@ local sc=new("UIScale",base,{Scale=1})
 local function fit()
  local v=W.CurrentCamera and W.CurrentCamera.ViewportSize or Vector2.new(850,400)
  sc.Scale=math.min(1,math.max(.2,math.min((v.X-20)/760,(v.Y-24)/360)))
+ local w,h=gui.AbsoluteSize.X,gui.AbsoluteSize.Y
+ if w<1 or h<1 then w,h=v.X,v.Y end
+ local mx,my=math.min(.5,380*sc.Scale/math.max(w,1)),math.min(.5,180*sc.Scale/math.max(h,1))
+ base.Position=UDim2.fromScale(math.clamp(cfg.menuX,mx,1-mx),math.clamp(cfg.menuY,my,1-my))
 end
 local vc
 local function camera()
@@ -1539,7 +1593,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.6.2",593,12,70,28,14,C.red,true)
+label(head,"v0.7.0",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local open=btn(gui,"N///",12,66,48,40,function() base.Visible=not base.Visible end); border(open,C.red); open.TextColor3=C.red
 btn(head,"—",676,10,34,34,function() base.Visible=false end)
@@ -1559,7 +1613,9 @@ local defs={
  {"Угол обзора (FOV)","Без растягивания экрана","Visuals","fov","angle",60,120},
  {"Уменьшить тени","Настройка графики","Visuals","shadows"},
  {"Ноли: поворот Void Rush","Эксперимент; только распознанный Ноли","Killers","noliTurn","noliStrength",100,200},
- {"Отключить размытие","Только эффекты BlurEffect","Visuals","blur"},
+ {"Размытие и слепота","Включая BlindnessBlur","Visuals","blur"},
+ {"Скрыть эффекты ранения","Красная вспышка и обесцвечивание","Visuals","hideInjury"},
+ {"Скрыть экран смерти","Только визуальный DeathUI","Visuals","hideDeath"},
  {"Упростить постобработку","Свечение, глубина резкости, лучи","Visuals","postfx"},
  {"Упростить текстуры карты","Скрыть повторяющиеся Texture","Visuals","lowTextures"},
  {"Скрыть трупы","Экспериментально; только модели трупов","Visuals","hideRagdolls"},
@@ -1568,6 +1624,7 @@ local defs={
  {"Аптечки","Экспериментальное распознавание","ESP","medkits"},
  {"Шестерёнки","Экспериментальное распознавание","ESP","gears"},
  {"Подарки","Только в раунде; тестовый фильтр","ESP","gifts"},
+ {"Объекты персонажей","Ловушки, постройки и NPC","ESP","characterObjects"},
  {"Генераторы","Экспериментальное распознавание","Generators","generators"},
  {"Автогенераторы","Blob / Dot / замки / шестерёнки","Generators","genAutoBlob"},
  {"Значки типов","● точки / ≈ линии / ⚙ / ◉","Generators","genIcons"},
@@ -1719,7 +1776,7 @@ render=function()
   end)
  elseif tab=="Settings" and q=="" then
   local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); render()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); fit(); save(); render()
   end); b.LayoutOrder=100
   label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
   local expand=btn(scroll,showDiagnostics and "Диагностика разработчика  −" or "Диагностика разработчика  +",0,0,565,36,function()
@@ -1790,12 +1847,16 @@ local function drag(frame,handle,finished)
  on(U.InputChanged,function(i)
   if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseMovement)) then
    local d=i.Position-start
-   frame.Position=UDim2.new(orig.X.Scale,orig.X.Offset+d.X,orig.Y.Scale,orig.Y.Offset+d.Y)
+   local w,h=math.max(gui.AbsoluteSize.X,1),math.max(gui.AbsoluteSize.Y,1)
+   local mx,my=math.min(.5,380*sc.Scale/w),math.min(.5,180*sc.Scale/h)
+   local x=orig.X.Scale+(orig.X.Offset+d.X)/w
+   local y=orig.Y.Scale+(orig.Y.Offset+d.Y)/h
+   frame.Position=UDim2.fromScale(math.clamp(x,mx,1-mx),math.clamp(y,my,1-my))
   end
  end)
  on(U.InputEnded,function(i) if active and (i==touch or (not touch and i.UserInputType==Enum.UserInputType.MouseButton1)) then active=false; if finished then finished() end end end)
 end
-drag(base,head)
+drag(base,head,function() cfg.menuX=base.Position.X.Scale; cfg.menuY=base.Position.Y.Scale; save() end)
 cleanup=function()
  if not alive then return end
  alive=false; save()
@@ -1826,7 +1887,7 @@ task.spawn(function()
   task.wait(1)
   if not alive or not gui.Parent then break end
   safe(updateMarks)
-  if cfg.blur or cfg.postfx or cfg.lowTextures or cfg.hideRagdolls then safe(graphics.sync) end
+  if cfg.blur or cfg.postfx or cfg.lowTextures or cfg.hideRagdolls or cfg.hideInjury or cfg.hideDeath then safe(graphics.sync) end
   safe(noli.sync)
   safe(function() local r=me.Character and role(me.Character); who.Text="Роль: "..(noli.detected() and "Ноли" or r=="killer" and "Убийца" or r=="survivor" and "Выживший" or "Не определена") end)
  end
