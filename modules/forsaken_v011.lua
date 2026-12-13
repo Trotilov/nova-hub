@@ -1,4 +1,4 @@
--- NOVA HUB /// FORSAKEN v0.5.0
+-- NOVA HUB /// FORSAKEN v0.5.1
 -- Blob pairing/session integration adapted from Forsaken Plus v2.06 by Naiko Scripts.
 -- Original credit: Forsaken Plus Made by Naiko Scripts.
 -- This adaptation is open source; retain the original credits in copies.
@@ -1200,7 +1200,7 @@ corner(head,12); new("UIGradient",head,{Color=ColorSequence.new(Color3.fromRGB(9
 label(head,"NOVA",15,5,80,27,24,C.white,true)
 label(head,"HUB ///",94,5,130,27,24,C.red,true)
 label(head,"FORSAKEN  /  ВЕРСИЯ КЛИЕНТА",16,31,245,17,10,C.muted)
-label(head,"v0.5.0",593,12,70,28,14,C.red,true)
+label(head,"v0.5.1",593,12,70,28,14,C.red,true)
 local who=label(head,"Роль: —",275,12,300,28,13,C.muted)
 local dock=new("Frame",gui,{Size=UDim2.fromOffset(280,60),Position=UDim2.new(.5,-140,1,-70),BackgroundColor3=C.bg,BorderSizePixel=0})
 local dockHandle=label(dock,"•••     NOVA QUICK     •••",0,0,280,18,11,C.muted,true)
@@ -1268,6 +1268,8 @@ local tab="Dashboard"
 local render
 local qbuttons={}
 local selectedEspColor="killerColor"
+local showColors=false
+local showDiagnostics=false
 local activeSlider=nil
 local function refreshQuick()
  for k,b in pairs(qbuttons) do b.BackgroundColor3=cfg[k] and Color3.fromRGB(118,23,39) or C.row end
@@ -1275,8 +1277,8 @@ end
 local function change(k)
  cfg[k]=not cfg[k]; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); save(); refreshQuick(); render()
 end
-for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Survivors","Utility","Settings"}) do
- tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; render() end)
+for i,n in ipairs({"Dashboard","ESP","Visuals","Generators","Killers","Settings"}) do
+ tabs[n]=btn(side,names[n],9,44+(i-1)*31,136,28,function() tab=n; search.Text=""; scroll.CanvasPosition=Vector2.zero; render() end)
 end
 local function add(d,index)
  local name,desc,section,key,sk,lo,hi=table.unpack(d)
@@ -1317,10 +1319,32 @@ render=function()
  for n,b in pairs(tabs) do b.BackgroundColor3=n==tab and Color3.fromRGB(100,22,34) or C.row end
  local count=0
  for _,d in ipairs(defs) do
-  if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (tab=="Dashboard" or d[3]==tab)) then count=count+1; add(d,count) end
+  if (q~="" and string.find(lower(d[1].." "..d[2]),q,1,true)) or (q=="" and (d[3]==tab)) then count=count+1; add(d,count) end
  end
- if tab=="ESP" and q=="" then
-  label(scroll,"Цвета подсветки • выбери категорию",0,0,565,26,13,C.muted,true).LayoutOrder=100
+ if tab=="Dashboard" and q=="" then
+  local sections={{"ESP","Контуры игроков и предметов"},{"Visuals","Освещение, фильтры и производительность"},{"Generators","Авто Blob и настройки генераторов"},{"Killers","Индивидуальные модули"},{"Settings","Сохранения и служебные инструменты"}}
+  for i,item in ipairs(sections) do
+   local name,desc=item[1],item[2]
+   local panel=btn(scroll,names[name],0,0,270,78,function()
+    tab=name; scroll.CanvasPosition=Vector2.zero; render()
+   end)
+   panel.LayoutOrder=i; panel.Text=""; panel.BackgroundColor3=C.panel; border(panel)
+   local enabled,total=0,0
+   for _,d in ipairs(defs) do
+    if d[3]==name then total=total+1; if cfg[d[4]] then enabled=enabled+1 end end
+   end
+   local titleLabel=label(panel,names[name],12,7,230,27,17,C.white,true)
+   titleLabel.Size=UDim2.new(1,-24,0,27)
+   local description=label(panel,desc,12,34,230,18,11,C.muted)
+   description.Size=UDim2.new(1,-24,0,18)
+   if total>0 then label(panel,"Включено: "..enabled.." / "..total,12,53,230,18,11,enabled>0 and C.red or C.muted) end
+  end
+ elseif tab=="ESP" and q=="" then
+  local expand=btn(scroll,showColors and "Цвета подсветки  −" or "Цвета подсветки  +",0,0,565,36,function()
+   showColors=not showColors; render()
+  end); expand.LayoutOrder=99
+  if showColors then
+  label(scroll,"Выбери категорию",0,0,565,26,13,C.muted,true).LayoutOrder=100
   local categories={{"Убийцы","killerColor"},{"Выжившие","survivorColor"},{"Аптечки","medkitColor"},{"Шестерёнки","gearColor"},{"Подарки","giftColor"}}
   for i,item in ipairs(categories) do
    local name,k=item[1],item[2]
@@ -1361,6 +1385,7 @@ render=function()
    for _,key in ipairs({"killerColor","survivorColor","medkitColor","gearColor","giftColor"}) do cfg[key]=defaults[key] end
    save(); safe(updateMarks); render()
   end); reset.LayoutOrder=109
+  end
  elseif tab=="Killers" and q=="" then
   local status=label(scroll,noli.status(),0,0,565,28,12,C.muted); status.LayoutOrder=100
   task.spawn(function()
@@ -1376,9 +1401,18 @@ render=function()
   task.spawn(function()
    while alive and autoStatus.Parent do autoStatus.Text=autoBlob.status(); task.wait(.25) end
   end)
+ elseif tab=="Settings" and q=="" then
+  local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
+   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); placeDock(); save(); refreshQuick(); render()
+  end); b.LayoutOrder=100
+  label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
+  local expand=btn(scroll,showDiagnostics and "Диагностика разработчика  −" or "Диагностика разработчика  +",0,0,565,36,function()
+   showDiagnostics=not showDiagnostics; render()
+  end); expand.LayoutOrder=102
+  if showDiagnostics then
   local countGen=0
   for _,n in pairs(itemCache) do if n=="@generator" then countGen=countGen+1 end end
-  label(scroll,"Кандидатов в кэше: "..countGen.."  |  ? — тип или статус неизвестен",0,0,565,24,12,C.muted).LayoutOrder=101
+  label(scroll,"Кандидатов в кэше: "..countGen.."  |  ? — тип или статус неизвестен",0,0,565,24,12,C.muted).LayoutOrder=141
   local status,reportBox
   local function showResult(ok,result)
    if status and status.Parent then status.Text=ok and result or "Ошибка: "..tostring(result) end
@@ -1386,16 +1420,16 @@ render=function()
   end
   local inspect=btn(scroll,"Диагностика ближайшего генератора",0,0,565,36,function()
    showResult(pcall(inspectGenerator))
-  end); inspect.LayoutOrder=102
-  status=label(scroll,"Подойди к генератору и нажми кнопку",0,0,565,24,12,C.muted); status.LayoutOrder=103
+  end); inspect.LayoutOrder=142
+  status=label(scroll,"Подойди к генератору и нажми кнопку",0,0,565,24,12,C.muted); status.LayoutOrder=143
   local puzzle=btn(scroll,"Снимок головоломки через 5 секунд",0,0,565,36,function()
    status.Text="Открой головоломку за 5 секунд"
    base.Visible=false
    task.delay(5,function()
     if alive and gui.Parent then showResult(pcall(inspectPuzzle)) end
    end)
-  end); puzzle.LayoutOrder=104
-  reportBox=new("TextBox",scroll,{Size=UDim2.new(1,0,0,170),LayoutOrder=105,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,Text=lastGenReport,PlaceholderText="Здесь появится отчёт",TextWrapped=true,TextSize=11,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(reportBox)
+  end); puzzle.LayoutOrder=144
+  reportBox=new("TextBox",scroll,{Size=UDim2.new(1,0,0,170),LayoutOrder=145,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,Text=lastGenReport,PlaceholderText="Здесь появится отчёт",TextWrapped=true,TextSize=11,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(reportBox)
   task.spawn(function()
    while alive and reportBox.Parent do
     if reportBox.Text~=lastGenReport then reportBox.Text=lastGenReport end
@@ -1408,21 +1442,17 @@ render=function()
    task.delay(5,function()
     if alive and gui.Parent and not base.Visible then showResult(pcall(readAndSolveDots)) end
    end)
-  end); autoRead.LayoutOrder=108
+  end); autoRead.LayoutOrder=148
   local copy=btn(scroll,"Копировать последний отчёт",0,0,565,32,function()
    if type(setclipboard)=="function" then local ok=pcall(setclipboard,lastGenReport); status.Text=ok and "Отчёт скопирован" or "Не удалось скопировать" else status.Text="Буфер недоступен; отчёт также в консоли" end
-  end); copy.LayoutOrder=109
-  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=110
-  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=111,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
+  end); copy.LayoutOrder=149
+  local hint=label(scroll,"Тест решателя точек: 7×7, 0 = пустая клетка",0,0,565,26,12,C.muted); hint.LayoutOrder=150
+  local input=new("TextBox",scroll,{Size=UDim2.new(1,0,0,124),LayoutOrder=151,MultiLine=true,ClearTextOnFocus=false,Text="1 0 0 0 0 0 1\n2 0 0 0 0 0 2\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0\n0 0 0 0 0 0 0",TextSize=12,TextColor3=C.white,BackgroundColor3=C.panel,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top}); corner(input)
   local solve=btn(scroll,"Рассчитать маршрут точек (тест)",0,0,565,36,function()
    showResult(pcall(dotsReport,input.Text))
-  end); solve.LayoutOrder=112
- elseif tab=="Settings" and q=="" then
-  local b=btn(scroll,"Сбросить настройки и вернуть графику",0,0,565,36,function()
-   for k,v in pairs(defaults) do cfg[k]=v end; safe(visual); safe(graphics.sync); safe(noli.sync); safe(autoBlob.sync); safe(updateMarks); placeDock(); save(); refreshQuick(); render()
-  end); b.LayoutOrder=100
-  label(scroll,type(writefile)=="function" and "Настройки сохраняются на устройстве" or "Настройки действуют только до выхода",0,0,565,24,12,C.muted).LayoutOrder=101
-  for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=102+i end
+  end); solve.LayoutOrder=152
+   for i,e in ipairs(errors) do label(scroll,e,0,0,565,21,11,C.muted).LayoutOrder=180+i end
+  end
  elseif count==0 then
   label(scroll,q~="" and "Ничего не найдено" or "Модуль пока не подключён в этой версии.",0,0,565,32,13,C.muted)
  end
